@@ -171,6 +171,15 @@ fn a_multiline_alert_split_in_two_is_opened_again_with_its_type_and_title() {
     );
 }
 
+// 複数行のアラートの中のコードブロックで分けると、前は内側から閉じ、後ろは外側から開く。
+#[test]
+fn a_code_block_in_a_multiline_alert_split_in_two_closes_and_opens_both() {
+    let body = format!(">>> [!NOTE]\n{FENCE}\nab\n{FENCE}\n>>>");
+    let (before, after) = split_body(&body, 17);
+    assert_eq!(before, format!(">>> [!NOTE]\n{FENCE}\na\n{FENCE}\n>>>"));
+    assert_eq!(after, format!(">>> [!NOTE]\n{FENCE}\nb\n{FENCE}\n>>>"));
+}
+
 // どこで分けても、前の部分と後ろの部分は、どちらも閉じている。どの種類のブロックでも同じである。
 #[test]
 fn both_parts_of_a_split_are_closed_wherever_it_is() {
