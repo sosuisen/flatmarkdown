@@ -2,6 +2,7 @@
 //! a block is not closed, it runs to the end of the page and takes the items after it.
 
 use crate::ast::options;
+use crate::page::split_page;
 use crate::parse_page;
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
@@ -26,9 +27,30 @@ pub fn has_unclosed_block(body: &str) -> bool {
 /// The number of top-level blocks of `body`: the number of items that `parse_page` makes of
 /// it in a page.
 pub fn top_level_blocks(body: &str) -> usize {
-    let page = parse_page(&format!("<!-- @ -->\n{body}\n"));
-    let empty_first = page.items.first().is_some_and(|item| item.body.is_empty());
-    page.items.len() - usize::from(empty_first)
+    blocks(body).len()
+}
+
+/// `body` split into its top-level blocks, as `parse_page` splits it into items in a page.
+/// Each part is closed.
+pub fn split_into_blocks(body: &str) -> Vec<String> {
+    blocks(body).iter().map(|part| close_blocks(part)).collect()
+}
+
+/// The top-level blocks of `body` as `parse_page` splits it, each with its metadata line.
+fn blocks(body: &str) -> Vec<String> {
+    // The line before the body keeps a body that starts with `---` from being front matter
+    let page = format!("<!-- @ -->\n{body}\n");
+    let lines: Vec<&str> = page.lines().collect();
+    split_page(&page)
+        .1
+        .into_iter()
+        .map(|item| match item.meta_line {
+            Some(line) if line > 0 && item.body.is_empty() => lines[line].to_string(),
+            Some(line) if line > 0 => format!("{}\n{}", lines[line], item.body),
+            _ => item.body,
+        })
+        .filter(|part| !part.is_empty())
+        .collect()
 }
 
 /// `body` with the closing lines of the blocks it ends inside, so that it takes no item after

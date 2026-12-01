@@ -154,6 +154,14 @@ fn a_metadata_line_starts_a_part_and_stays_in_it() {
     assert_eq!(top_level_blocks(body), 2);
 }
 
+// 段落の最後の行を見出し行にとる表は、別の部分になる。見出し行がそれだけで別のブロックになる部分は、読み直すと2つのブロックである。parse_pageの分け方のままにするためである。
+#[test]
+fn a_table_that_takes_the_last_line_of_a_paragraph_is_split_as_parse_page_splits_it() {
+    assert_eq!(split_into_blocks("para\n|a|\n|-|"), ["para", "|a|\n|-|"]);
+    assert_eq!(split_into_blocks("para\n*\n|-|"), ["para", "*\n|-|"]);
+    assert_eq!(top_level_blocks("*\n|-|"), 2);
+}
+
 /// Lines that start or end blocks, and lines of any of the marks of Markdown.
 fn any_line() -> impl Strategy<Value = String> {
     let marked = prop::sample::select(vec![
@@ -189,8 +197,15 @@ fn any_line() -> impl Strategy<Value = String> {
     prop_oneof![marked, "[a-z \\\\`<>|#*=:/\\[\\]-]{1,6}"]
 }
 
+/// Whether a line of `part` can be the delimiter row of a table, such as `|-|`. The header row
+/// of a table is the line above it, which may be the last line of a paragraph in a page.
+fn has_delimiter_row(part: &str) -> bool {
+    part.lines()
+        .any(|line| line.contains('-') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')))
+}
+
 proptest! {
-    // どの本文も、分けた各部分は1つのブロックで、閉じている。部分の数は、数えたブロックの数と同じである。
+    // どの本文も、分けた各部分は1つのブロックで、閉じている。部分の数は、数えたブロックの数と同じである。表の区切り行のある部分は、1つのブロックかを確かめない。
     #[test]
     fn each_part_is_one_closed_block(lines in prop::collection::vec(any_line(), 0..12)) {
         let body = lines.join("\n");
@@ -198,7 +213,9 @@ proptest! {
 
         prop_assert_eq!(parts.len(), top_level_blocks(&body));
         for part in &parts {
-            prop_assert_eq!(top_level_blocks(part), 1, "{:?} of {:?}", part, body);
+            if !has_delimiter_row(part) {
+                prop_assert_eq!(top_level_blocks(part), 1, "{:?} of {:?}", part, body);
+            }
             prop_assert!(!has_unclosed_block(part), "{:?} of {:?}", part, body);
         }
     }
