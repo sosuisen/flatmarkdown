@@ -76,8 +76,12 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
     // A page has a line break after the body. Without it, a line such as `<pre` at the end is
     // read as a paragraph, and not as the HTML block it is in the page
     let root = parse_document(&arena, &format!("{body}\n"), &options(false));
-    // An open block takes everything after it, so it is the last block of the body
-    let Some(last) = root.last_child() else {
+    // An open block takes everything after it, so it is the last block of the body. The parser
+    // moves the referenced footnote definitions after it, even those inside it
+    let Some(last) = root
+        .reverse_children()
+        .find(|node| !matches!(node.data.borrow().value, NodeValue::FootnoteDefinition(_)))
+    else {
         return Vec::new();
     };
     let value = last.data.borrow().value.clone();
