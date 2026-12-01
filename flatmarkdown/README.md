@@ -54,12 +54,12 @@ When `Off`, these links remain as `link` nodes and `#tag` text remains as plain 
 
 ### Unclosed blocks
 
-Some blocks open with a line and close with a line: fenced code blocks, math blocks, multiline quotes (`>>>`), and some HTML blocks, such as `<pre>` and `<!--`.
+Some blocks open with a line and close with a line: fenced code blocks, math blocks, multiline quotes (`>>>`), multiline alerts (`>>> [!NOTE]`), and some HTML blocks, such as `<pre>` and `<!--`.
 While such a block is not closed, it runs to the end of the page and takes the items after it.
 A program that writes an item body into a page should check it with `has_unclosed_block` first.
 
 `close_blocks` adds the closing lines after the body. A code block is closed with a fence of the same character and length.
-`split_body` closes the part before the place. It copies the opening lines of the open blocks to the part after it.
+`split_body` closes the part before the place. It copies the opening lines of the open blocks to the part after it. The opening line of a multiline alert is copied with its type and title.
 
 ### Blank lines in a body
 
