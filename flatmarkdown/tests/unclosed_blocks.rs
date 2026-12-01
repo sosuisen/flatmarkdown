@@ -78,6 +78,15 @@ fn a_code_block_is_closed_with_a_fence_of_its_own_kind() {
     assert_eq!(close_blocks("~~~~\nabc"), "~~~~\nabc\n~~~~");
 }
 
+// 閉じていない複数行のアラートは、開始と同じ長さの`>`の行で閉じる。
+#[test]
+fn a_multiline_alert_is_closed_with_marks_of_its_own_length() {
+    assert_eq!(
+        close_blocks(">>> [!NOTE]\nline one"),
+        ">>> [!NOTE]\nline one\n>>>"
+    );
+}
+
 // どの種類のブロックも、補った本文はもう閉じている。補うのは本文の後ろだけである。
 #[test]
 fn every_unclosed_block_is_closed_by_adding_lines_after_it() {
