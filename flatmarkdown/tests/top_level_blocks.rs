@@ -143,7 +143,7 @@ fn an_unclosed_block_is_the_last_part_and_is_closed() {
     );
 }
 
-// 項目のメタデータとして読める行は、parse_pageと同じく新しい部分を始め、その部分の先頭に残る。
+// 項目のメタデータとして読める行は、parse_pageと同じく新しい部分を始め、その部分の先頭に残る。後ろにブロックがなければ、その行だけの部分になる。
 #[test]
 fn a_metadata_line_starts_a_part_and_stays_in_it() {
     let body = "para\n<!-- @ x=\"1\" -->\nnext";
@@ -152,6 +152,10 @@ fn a_metadata_line_starts_a_part_and_stays_in_it() {
         ["para", "<!-- @ x=\"1\" -->\nnext"]
     );
     assert_eq!(top_level_blocks(body), 2);
+    assert_eq!(
+        split_into_blocks("para\n<!-- @ x=\"1\" -->"),
+        ["para", "<!-- @ x=\"1\" -->"]
+    );
 }
 
 // 段落の最後の行を見出し行にとる表は、別の部分になる。見出し行がそれだけで別のブロックになる部分は、読み直すと2つのブロックである。parse_pageの分け方のままにするためである。
