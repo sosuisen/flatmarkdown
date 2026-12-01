@@ -1,7 +1,8 @@
 //! An item has one top-level block. These tests count the top-level blocks of an item body,
 //! and split a body into them, as `parse_page` splits a page into items.
 
-use flatmarkdown::{body_to_file, top_level_blocks};
+use flatmarkdown::{body_to_file, has_unclosed_block, split_into_blocks, top_level_blocks};
+use proptest::prelude::*;
 
 const FENCE: &str = "```";
 
@@ -75,4 +76,142 @@ fn a_body_that_starts_with_three_dashes_is_not_front_matter() {
 #[test]
 fn an_unclosed_code_block_runs_to_the_end_of_the_body() {
     assert_eq!(top_level_blocks(&format!("para\n{FENCE}\na\n\n# b")), 2);
+}
+
+// 見出しの直後の段落や、段落の直後のリストは、別の部分に分かれる。
+#[test]
+fn splits_a_body_at_each_top_level_block() {
+    assert_eq!(split_into_blocks("# heading\npara"), ["# heading", "para"]);
+    assert_eq!(split_into_blocks("para\n- item"), ["para", "- item"]);
+}
+
+// ブロックが1つの本文は、そのまま1つの部分になる。ページに書く形の`\`の行も残る。
+#[test]
+fn a_body_of_one_block_is_one_part_as_it_is() {
+    let body = body_to_file("para one\n\npara two");
+    assert_eq!(split_into_blocks(&body), [body.as_str()]);
+}
+
+// ブロックの間の`\`の行は、後ろのブロックの部分に入る。parse_pageが、その行を後ろの段落の行として読むためである。
+#[test]
+fn a_backslash_line_between_blocks_goes_with_the_block_after_it() {
+    let body = body_to_file("# heading\n\npara");
+    assert_eq!(split_into_blocks(&body), ["# heading", "\\\npara"]);
+}
+
+// ブロックの間の空行は、どの部分にも入らない。parse_pageが、項目の前後の空行を捨てるためである。
+#[test]
+fn a_blank_line_between_blocks_is_left_out() {
+    assert_eq!(split_into_blocks("\na\n\n \nb\n\n"), ["a", "b"]);
+}
+
+// 脚注の定義は、前のブロックの部分に入る。
+#[test]
+fn a_footnote_definition_goes_with_the_block_before_it() {
+    assert_eq!(
+        split_into_blocks("a[^1]\n[^1]: note\n- item"),
+        ["a[^1]\n[^1]: note", "- item"]
+    );
+}
+
+// 空の本文と、空白と改行だけの本文は、空の列になる。
+#[test]
+fn an_empty_or_blank_body_splits_into_nothing() {
+    assert!(split_into_blocks("").is_empty());
+    assert!(split_into_blocks(" \n\t\n").is_empty());
+}
+
+// `---`で始まる本文は、フロントマターとして読まれず、区切り線から分かれる。
+#[test]
+fn a_body_that_starts_with_three_dashes_splits_from_the_thematic_break() {
+    assert_eq!(
+        split_into_blocks("---\ntitle: x\n---\npara"),
+        ["---", "title: x\n---", "para"]
+    );
+}
+
+// 閉じていないブロックは、本文の終わりまでの最後の部分になり、その部分は閉じられる。
+#[test]
+fn an_unclosed_block_is_the_last_part_and_is_closed() {
+    assert_eq!(
+        split_into_blocks(&format!("para\n{FENCE}\na\n\n# b")),
+        ["para".to_string(), format!("{FENCE}\na\n\n# b\n{FENCE}")]
+    );
+    assert_eq!(
+        split_into_blocks(">>> [!NOTE]\na\n>>>\nb\n>>>"),
+        [">>> [!NOTE]\na\n>>>", "b", ">>>\n>>>"]
+    );
+}
+
+// 項目のメタデータとして読める行は、parse_pageと同じく新しい部分を始め、その部分の先頭に残る。
+#[test]
+fn a_metadata_line_starts_a_part_and_stays_in_it() {
+    let body = "para\n<!-- @ x=\"1\" -->\nnext";
+    assert_eq!(
+        split_into_blocks(body),
+        ["para", "<!-- @ x=\"1\" -->\nnext"]
+    );
+    assert_eq!(top_level_blocks(body), 2);
+}
+
+/// Lines that start or end blocks, and lines of any of the marks of Markdown.
+fn any_line() -> impl Strategy<Value = String> {
+    let marked = prop::sample::select(vec![
+        "",
+        "\\",
+        " ",
+        FENCE,
+        "~~~",
+        "    x",
+        "<div>",
+        "</div>",
+        "<pre>",
+        "<!--",
+        "-->",
+        "- a",
+        "  - b",
+        "1. a",
+        "> a",
+        ">>>",
+        ">>> [!NOTE]",
+        "---",
+        "===",
+        "# h",
+        "|a|",
+        "|-|",
+        "[x]: /u",
+        "[^1]: n",
+        "a[^1]",
+        "$$",
+        "- [ ] t",
+    ])
+    .prop_map(str::to_string);
+    prop_oneof![marked, "[a-z \\\\`<>|#*=:/\\[\\]-]{1,6}"]
+}
+
+proptest! {
+    // どの本文も、分けた各部分は1つのブロックで、閉じている。部分の数は、数えたブロックの数と同じである。
+    #[test]
+    fn each_part_is_one_closed_block(lines in prop::collection::vec(any_line(), 0..12)) {
+        let body = lines.join("\n");
+        let parts = split_into_blocks(&body);
+
+        prop_assert_eq!(parts.len(), top_level_blocks(&body));
+        for part in &parts {
+            prop_assert_eq!(top_level_blocks(part), 1, "{:?} of {:?}", part, body);
+            prop_assert!(!has_unclosed_block(part), "{:?} of {:?}", part, body);
+        }
+    }
+
+    // どの本文も、分けると、空白でない行がすべて同じ順に部分に残る。
+    #[test]
+    fn splitting_loses_no_line_with_text(lines in prop::collection::vec(any_line(), 0..12)) {
+        let body = lines.join("\n");
+        let joined = split_into_blocks(&body).join("\n");
+        let mut kept = joined.lines();
+
+        for line in body.lines().filter(|line| !line.trim().is_empty()) {
+            prop_assert!(kept.any(|k| k == line), "{:?} of {:?}", line, body);
+        }
+    }
 }
