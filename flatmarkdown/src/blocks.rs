@@ -88,6 +88,13 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
             );
             open
         }
+        NodeValue::Alert(alert) if alert.multiline => {
+            let marks = ">".repeat(alert.fence_length);
+            vec![OpenBlock {
+                opening: marks.clone(),
+                closing: marks,
+            }]
+        }
         _ => open_block(last, &lines).into_iter().collect(),
     }
 }
