@@ -155,6 +155,18 @@ fn a_code_block_in_a_quote_split_in_two_closes_and_opens_both() {
     assert_eq!(after, format!(">>>\n{FENCE}\nb\n{FENCE}\n>>>"));
 }
 
+// 複数行のアラートの中で分けると、前の部分は閉じ、後ろの部分には種類と題ごと開始行が写される。
+#[test]
+fn a_multiline_alert_split_in_two_is_opened_again_with_its_type_and_title() {
+    assert_eq!(
+        split_body(">>> [!TIP] Title\nab\n>>>", 18),
+        (
+            ">>> [!TIP] Title\na\n>>>".to_string(),
+            ">>> [!TIP] Title\nb\n>>>".to_string()
+        )
+    );
+}
+
 // どこで分けても、前の部分と後ろの部分は、どちらも閉じている。どの種類のブロックでも同じである。
 #[test]
 fn both_parts_of_a_split_are_closed_wherever_it_is() {
