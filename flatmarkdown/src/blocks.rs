@@ -89,12 +89,8 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
             open
         }
         NodeValue::Alert(alert) if alert.multiline => {
-            let first_line = lines
-                .get(last.data.borrow().sourcepos.start.line.saturating_sub(1))
-                .copied()
-                .unwrap_or("");
             vec![OpenBlock {
-                opening: first_line.trim_start().to_string(),
+                opening: first_line(last, &lines).trim_start().to_string(),
                 closing: ">".repeat(alert.fence_length),
             }]
         }
@@ -104,12 +100,8 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
 
 /// `node` as an open block, or `None` when it is closed or is no block that closes with a line.
 fn open_block<'a>(node: &'a AstNode<'a>, lines: &[&str]) -> Option<OpenBlock> {
-    let data = node.data.borrow();
-    let first_line = lines
-        .get(data.sourcepos.start.line.saturating_sub(1))
-        .copied()
-        .unwrap_or("");
-    match &data.value {
+    let first_line = first_line(node, lines);
+    match &node.data.borrow().value {
         NodeValue::CodeBlock(code) if code.fenced && !code.closed => Some(OpenBlock {
             opening: first_line.trim_start().to_string(),
             closing: char::from(code.fence_char)
@@ -124,6 +116,14 @@ fn open_block<'a>(node: &'a AstNode<'a>, lines: &[&str]) -> Option<OpenBlock> {
         }
         _ => None,
     }
+}
+
+/// The line of `lines` that `node` starts on.
+fn first_line<'s>(node: &AstNode<'_>, lines: &[&'s str]) -> &'s str {
+    lines
+        .get(node.data.borrow().sourcepos.start.line.saturating_sub(1))
+        .copied()
+        .unwrap_or("")
 }
 
 /// The text that opens an HTML block of `block_type` on its `first_line`, and the text that
