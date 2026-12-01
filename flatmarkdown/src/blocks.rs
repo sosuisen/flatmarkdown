@@ -73,29 +73,30 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
         return Vec::new();
     };
     let value = last.data.borrow().value.clone();
-    match value {
+    let quote = match value {
         NodeValue::MultilineBlockQuote(quote) => {
             let marks = ">".repeat(quote.fence_length);
-            let mut open = vec![OpenBlock {
+            OpenBlock {
                 opening: marks.clone(),
                 closing: marks,
-            }];
-            // A block inside it can be open too. A `>>>` inside it closes it, so no quote is
-            // inside another: two levels at most
-            open.extend(
-                last.last_child()
-                    .and_then(|inner| open_block(inner, &lines)),
-            );
-            open
+            }
         }
-        NodeValue::Alert(alert) if alert.multiline => {
-            vec![OpenBlock {
-                opening: first_line(last, &lines).trim_start().to_string(),
-                closing: ">".repeat(alert.fence_length),
-            }]
-        }
-        _ => open_block(last, &lines).into_iter().collect(),
-    }
+        // The type and the title are copied with the marks, as the info string of a fence is
+        NodeValue::Alert(alert) if alert.multiline => OpenBlock {
+            opening: first_line(last, &lines).trim_start().to_string(),
+            closing: ">".repeat(alert.fence_length),
+        },
+        _ => return open_block(last, &lines).into_iter().collect(),
+    };
+    // A block inside it can be open too. A `>>>` inside it closes it, so no quote is inside
+    // another: two levels at most. A `>>>` closes an alert even inside a code block, but the
+    // code block is closed too, so that a split part keeps its code in a code block
+    let mut open = vec![quote];
+    open.extend(
+        last.last_child()
+            .and_then(|inner| open_block(inner, &lines)),
+    );
+    open
 }
 
 /// `node` as an open block, or `None` when it is closed or is no block that closes with a line.
