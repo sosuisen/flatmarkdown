@@ -81,6 +81,7 @@ page
   - For example, a paragraph written directly after a heading with no blank line is still a separate block. So it is a separate item.
   - For example, two consecutive list items form a single list block, with or without a blank line between them. So they are one item.
 - All items in a document keep their order in the outline.
+- `top_level_blocks` and `split_into_blocks` of the flatmarkdown crate count and split the top-level blocks of one item body in the same way.
 
 ## Lines That Produce No Block
 
