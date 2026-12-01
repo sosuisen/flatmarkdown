@@ -23,6 +23,14 @@ pub fn has_unclosed_block(body: &str) -> bool {
     })
 }
 
+/// The number of top-level blocks of `body`: the number of items that `parse_page` makes of
+/// it in a page.
+pub fn top_level_blocks(body: &str) -> usize {
+    let page = parse_page(&format!("<!-- @ -->\n{body}\n"));
+    let empty_first = page.items.first().is_some_and(|item| item.body.is_empty());
+    page.items.len() - usize::from(empty_first)
+}
+
 /// `body` with the closing lines of the blocks it ends inside, so that it takes no item after
 /// it. A body that ends inside no block is given back as it is.
 pub fn close_blocks(body: &str) -> String {
