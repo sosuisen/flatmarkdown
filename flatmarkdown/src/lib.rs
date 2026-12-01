@@ -10,7 +10,9 @@ mod links;
 mod page;
 
 pub use blank_lines::{body_from_file, body_to_file};
-pub use blocks::{close_blocks, has_unclosed_block, split_body};
+pub use blocks::{
+    close_blocks, has_unclosed_block, split_body, split_into_blocks, top_level_blocks,
+};
 pub use body::{BodyOptions, LinkResolution, parse_body, parse_body_with};
 pub use page::{parse_page, parse_page_with};
 

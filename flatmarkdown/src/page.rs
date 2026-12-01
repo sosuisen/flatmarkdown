@@ -163,10 +163,20 @@ fn item(meta: Option<ItemMetadata>, body: String, opts: &BodyOptions) -> Item {
 /// An item whose body has not been closed yet while scanning a page.
 struct OpenItem {
     meta: Option<ItemMetadata>,
+    /// Source line (0-based) of the metadata line, if the item has one.
+    meta_line: Option<usize>,
     /// First source line (0-based) of the body.
     start: usize,
     /// Whether the item already owns a block. A second block starts a new item.
     has_block: bool,
+}
+
+/// An item of a page as text, before its body is parsed.
+pub(crate) struct ItemText {
+    meta: Option<ItemMetadata>,
+    /// Source line (0-based) of the metadata line, if the item has one.
+    pub(crate) meta_line: Option<usize>,
+    pub(crate) body: String,
 }
 
 /// Parses a whole Flat Markdown page into a [`Page`]: its front matter and its items.
@@ -181,21 +191,35 @@ struct OpenItem {
 /// definitions therefore stay with the item they follow, which is where the
 /// paragraph that uses them normally is.
 pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
+    let (front_matter, items) = split_page(input);
+    Page {
+        front_matter,
+        items: items
+            .into_iter()
+            .map(|text| item(text.meta, text.body, opts))
+            .collect(),
+    }
+}
+
+/// Splits a page into its front matter and the texts of its items. [`parse_page_with`] and
+/// the functions that count the blocks of a body both split with it, so that they agree.
+pub(crate) fn split_page(input: &str) -> (Option<String>, Vec<ItemText>) {
     let lines: Vec<&str> = input.lines().collect();
     let arena = Arena::new();
     let root = parse_document(&arena, input, &options(true));
 
     let mut front_matter: Option<String> = None;
-    let mut items: Vec<Item> = Vec::new();
+    let mut items: Vec<ItemText> = Vec::new();
     // The implicit leading item collects lines that precede the first block, so that
     // nothing before the first block or metadata line is lost.
     let mut open = OpenItem {
         meta: None,
+        meta_line: None,
         start: 0,
         has_block: false,
     };
 
-    let close = |open: OpenItem, end_exclusive: usize, items: &mut Vec<Item>| {
+    let close = |open: OpenItem, end_exclusive: usize, items: &mut Vec<ItemText>| {
         let body = if end_exclusive > open.start {
             body_text(&lines, open.start, end_exclusive - 1)
         } else {
@@ -204,7 +228,11 @@ pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
         // A metadata line alone is an item with an empty body. Anything else
         // without text is just blank space between items.
         if open.meta.is_some() || !body.is_empty() {
-            items.push(item(open.meta, body, opts));
+            items.push(ItemText {
+                meta: open.meta,
+                meta_line: open.meta_line,
+                body,
+            });
         }
     };
 
@@ -236,6 +264,7 @@ pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
             close(open, start, &mut items);
             open = OpenItem {
                 meta: Some(meta),
+                meta_line: Some(start),
                 start: end + 1,
                 has_block: false,
             };
@@ -243,6 +272,7 @@ pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
             close(open, start, &mut items);
             open = OpenItem {
                 meta: None,
+                meta_line: None,
                 start,
                 has_block: true,
             };
@@ -251,11 +281,7 @@ pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
         }
     }
     close(open, lines.len(), &mut items);
-
-    Page {
-        front_matter,
-        items,
-    }
+    (front_matter, items)
 }
 
 /// Parses a whole Flat Markdown page with the default options.

@@ -91,6 +91,14 @@ fn a_multiline_alert_is_closed_with_marks_of_its_own_length() {
     );
 }
 
+// 参照された脚注の定義があっても、閉じていない引用は閉じる。パーサーが脚注の定義を文書の最後に移すためである。
+#[test]
+fn a_quote_is_closed_even_with_a_referenced_footnote_definition() {
+    for body in [">>>\na[^1]\n[^1]: n", "a[^1]\n[^1]: n\n\n>>>\nb"] {
+        assert_eq!(close_blocks(body), format!("{body}\n>>>"));
+    }
+}
+
 // どの種類のブロックも、補った本文はもう閉じている。補うのは本文の後ろだけである。
 #[test]
 fn every_unclosed_block_is_closed_by_adding_lines_after_it() {

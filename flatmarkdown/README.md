@@ -51,6 +51,8 @@ When `Off`, these links remain as `link` nodes and `#tag` text remains as plain 
 | `split_body(body, at)` | Split a body in two before a character, as Enter does. Both parts are closed |
 | `body_to_file(body)` | The body as it is written into a page: its blank lines between blocks are lines of one backslash |
 | `body_from_file(body)` | The body as it is read from a page: its lines of one backslash are blank lines again |
+| `top_level_blocks(body)` | The number of top-level blocks of a body: the number of items it is in a page |
+| `split_into_blocks(body)` | A body cut into its top-level blocks, as a page cuts it into items. Each part is closed |
 
 ### Unclosed blocks
 
@@ -72,6 +74,37 @@ Every line made only of backslashes gets one more backslash, also inside a code 
 
 `body_from_file` takes one backslash away from every line made only of backslashes. It does not look at the blocks.
 So `body_from_file(&body_to_file(body))` is always `body`, except that a blank line of spaces comes back empty.
+
+### Top-level blocks
+
+An item has one top-level block. A body of more blocks is more items when it is written into a page.
+`top_level_blocks` counts the blocks of a body, and `split_into_blocks` cuts the body into them.
+Both write the body into a page and split it with the same code as `parse_page`, so they always agree with it.
+`top_level_blocks(body)` is the length of `split_into_blocks(body)`.
+
+Both take the body as it is written into a page, the result of `body_to_file`: a blank line between two blocks is a line of one backslash.
+They do not convert it.
+A blank line still ends a paragraph, so `"para one\n\npara two"` is two blocks, and `body_to_file` of it is one.
+
+- A footnote definition or a link reference definition is no block of its own. It goes with the block before it, as in a page.
+- An empty body, or a body of whitespace only, has no block.
+- A body that starts with `---` is not front matter.
+- A block that is not closed takes the rest of the body, as in a page. `split_into_blocks` closes it with `close_blocks`, so every part is closed.
+- A line of one backslash between two blocks begins the paragraph after it, so it stays in the part of that block.
+  Blank lines at the start and at the end of a part are left out, as `parse_page` leaves them out of an item. No other line is lost.
+- A line that reads as an item metadata line, such as `<!-- @ -->`, starts a part, as it starts an item in a page. It stays at the top of the part.
+
+Read back as an item body, each part is one block.
+One case is not: a table takes its header row from the last line of the paragraph above it.
+When that line alone would be another block, such as the `*` of an empty list item, the part of the table is two blocks.
+
+```rust
+use flatmarkdown::{body_to_file, split_into_blocks, top_level_blocks};
+
+assert_eq!(top_level_blocks("para one\n\npara two"), 2);
+assert_eq!(top_level_blocks(&body_to_file("para one\n\npara two")), 1);
+assert_eq!(split_into_blocks("# Heading\nPara"), ["# Heading", "Para"]);
+```
 
 ### JSON and HTML
 
