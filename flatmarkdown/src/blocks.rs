@@ -89,10 +89,13 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
             open
         }
         NodeValue::Alert(alert) if alert.multiline => {
-            let marks = ">".repeat(alert.fence_length);
+            let first_line = lines
+                .get(last.data.borrow().sourcepos.start.line.saturating_sub(1))
+                .copied()
+                .unwrap_or("");
             vec![OpenBlock {
-                opening: marks.clone(),
-                closing: marks,
+                opening: first_line.trim_start().to_string(),
+                closing: ">".repeat(alert.fence_length),
             }]
         }
         _ => open_block(last, &lines).into_iter().collect(),
