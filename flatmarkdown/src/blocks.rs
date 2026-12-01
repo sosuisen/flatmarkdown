@@ -1,5 +1,7 @@
-//! Blocks that open with a line and close with a line, such as a fenced code block. While such
-//! a block is not closed, it runs to the end of the page and takes the items after it.
+//! The blocks of an item body as a page reads them. An item has one top-level block, so a body
+//! of more blocks is more items in a page. A block that opens with a line and closes with a
+//! line, such as a fenced code block, runs to the end of the page while it is not closed, and
+//! takes the items after it.
 
 use crate::ast::options;
 use crate::page::split_page;
@@ -7,14 +9,17 @@ use crate::parse_page;
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
 
+/// The metadata line that is put before a body to read it as a page. It keeps a body that
+/// starts with `---` from being front matter.
+const BEFORE: &str = "<!-- @ -->";
+
 /// The metadata line of the item that is put after a body to see whether the body takes it.
 const AFTER: &str = "<!-- @ unclosed=\"after\" -->\nafter";
 
 /// Whether `body` ends inside a block that is still open, such as a fenced code block without
 /// its closing fence. Such a body takes the items after it when it is written into a page.
 pub fn has_unclosed_block(body: &str) -> bool {
-    // The line before the body keeps a body that starts with `---` from being front matter
-    let page = parse_page(&format!("<!-- @ -->\n{body}\n\n{AFTER}\n"));
+    let page = parse_page(&format!("{BEFORE}\n{body}\n\n{AFTER}\n"));
     !page.items.last().is_some_and(|item| {
         item.body == "after"
             && item
@@ -25,30 +30,59 @@ pub fn has_unclosed_block(body: &str) -> bool {
 }
 
 /// The number of top-level blocks of `body`: the number of items that `parse_page` makes of
-/// it in a page.
+/// `body` when it is written into a page. It is the length of [`split_into_blocks`].
+///
+/// `body` is taken in the form that is written into a page, as [`body_to_file`] gives it:
+/// a blank line between two blocks is a line of one backslash. Such a line does not end a
+/// paragraph. A blank line does, so a body with blank lines may count more blocks than it is
+/// shown with. The body is not converted here.
+///
+/// A footnote definition is no block of its own: it is counted with the block before it, as
+/// `parse_page` puts it into the item before it. An empty body, or one of whitespace only, has
+/// no block. A body that starts with `---` is not front matter. An unclosed block, such as a
+/// code block without its closing fence, takes the rest of the body as one block, as in a page.
+///
+/// [`body_to_file`]: crate::body_to_file
 pub fn top_level_blocks(body: &str) -> usize {
     blocks(body).len()
 }
 
-/// `body` split into its top-level blocks, as `parse_page` splits it into items in a page.
-/// Each part is closed.
+/// `body` cut into its top-level blocks, in order, as `parse_page` cuts it into items when it
+/// is written into a page. Read back as an item body, each part has one top-level block.
+///
+/// `body` is taken in the form that is written into a page, as for [`top_level_blocks`], and
+/// so are the parts. A line of backslashes stays in the part of the block that reads it: a line
+/// of one backslash between two blocks begins the paragraph after it. Blank lines at the start
+/// and at the end of a part are left out, as `parse_page` leaves them out of an item, and so
+/// are blank lines right after a metadata line. No other line is lost. A footnote definition or
+/// a link reference definition stays in the part before it. A line that reads as an item
+/// metadata line, such as `<!-- @ -->`, starts a part, and stays at the top of it.
+///
+/// Each part is closed with [`close_blocks`]. Only the last part can be unclosed: a block that
+/// is not closed takes the rest of the body, so it gets its closing lines after it.
+///
+/// A table takes its header row from the last line of the paragraph above it. When that line
+/// alone would be another block, such as the `*` of an empty list item, the part of the table
+/// is two blocks when it is read again.
 pub fn split_into_blocks(body: &str) -> Vec<String> {
     blocks(body).iter().map(|part| close_blocks(part)).collect()
 }
 
-/// The top-level blocks of `body` as `parse_page` splits it, each with its metadata line.
+/// The top-level blocks of `body` as `parse_page` splits it into items, each with its
+/// metadata line. The blocks are not closed.
 fn blocks(body: &str) -> Vec<String> {
-    // The line before the body keeps a body that starts with `---` from being front matter
-    let page = format!("<!-- @ -->\n{body}\n");
+    let page = format!("{BEFORE}\n{body}\n");
     let lines: Vec<&str> = page.lines().collect();
     split_page(&page)
         .1
         .into_iter()
+        // The line at 0 is BEFORE, which is no line of the body
         .map(|item| match item.meta_line {
             Some(line) if line > 0 && item.body.is_empty() => lines[line].to_string(),
             Some(line) if line > 0 => format!("{}\n{}", lines[line], item.body),
             _ => item.body,
         })
+        // The item of BEFORE is empty when the body has no block before its first metadata line
         .filter(|part| !part.is_empty())
         .collect()
 }
