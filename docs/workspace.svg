@@ -26,7 +26,7 @@
   </defs>
 
   <rect width="1224" height="1374" fill="#ffffff"/>
-  <text class="heading" x="40" y="38">flatmarkdown workspace 0.10.0: crate dependencies and public functions</text>
+  <text class="heading" x="40" y="38">flatmarkdown workspace 0.10.1: crate dependencies and public functions</text>
 
   <!-- Dependency arrows: from the crate that depends to the crate it uses -->
   <path class="dep" d="M300,478 L300,690"/>

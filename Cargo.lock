@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "flatmarkdown"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "comrak",
  "flatmarkdown-ast",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "flatmarkdown-ast"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "bincode",
  "facet",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "flatmarkdown-ast2html"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "flatmarkdown",
  "flatmarkdown-ast",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "flatmarkdown-ast2html-wasm"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "flatmarkdown-ast",
  "flatmarkdown-ast2html",
