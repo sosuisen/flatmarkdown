@@ -23,3 +23,12 @@
 - [ ] 0.9.0が出たあと、ほかのリポジトリで使う
   - [ ] sosuisen.netの`fm2html`：`ast_to_html_with`でhashtagを`/tags/{}`にし、`link_hashtags_to_tag_pages`を消す
   - [ ] peta-journal：peta-journalの`docs/plans.md`の「PetaJournalのURLとリンクの生成」にある
+- [ ] 本文のトップレベルのブロックを数える関数と、ブロックごとに分ける関数を足す（issue sosuisen/flatmarkdown#71、peta-journalのADR 097とADR 098）
+  - [ ] 本文の数は、ページに書いて`parse_page`で読み直したときの項目の数と同じである（issueの表の例）
+  - [ ] 空の本文と空白だけの本文は、0である
+  - [ ] `---`で始まる本文を、フロントマターとして読まない
+  - [ ] 脚注の定義は、前のブロックに含まれる
+  - [ ] 入れ子の`>>>`、中に空行のあるコードブロック、見出しの直後の段落、段落の直後のリスト
+  - [ ] 分けた各部分は、1つのブロックで、閉じている。閉じていない本文の最後の部分は閉じる
+  - [ ] 数は、分けた列の長さと同じである。分けても、空でない行は失われない（proptest）
+  - [ ] READMEに書く
