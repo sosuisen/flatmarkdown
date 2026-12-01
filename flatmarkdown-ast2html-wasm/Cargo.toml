@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 flatmarkdown-ast.workspace = true
-flatmarkdown-ast2html = { version = "=0.10.1", path = "../flatmarkdown-ast2html" }
+flatmarkdown-ast2html = { version = "=0.11.0", path = "../flatmarkdown-ast2html" }
 wasm-bindgen = "0.2.130"
 [lints]
 workspace = true

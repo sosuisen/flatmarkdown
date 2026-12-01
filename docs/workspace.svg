@@ -26,10 +26,10 @@
   </defs>
 
   <rect width="1224" height="1374" fill="#ffffff"/>
-  <text class="heading" x="40" y="38">flatmarkdown workspace 0.10.1: crate dependencies and public functions</text>
+  <text class="heading" x="40" y="38">flatmarkdown workspace 0.11.0: crate dependencies and public functions</text>
 
   <!-- Dependency arrows: from the crate that depends to the crate it uses -->
-  <path class="dep" d="M300,478 L300,690"/>
+  <path class="dep" d="M300,522 L300,690"/>
   <path class="dep" d="M900,630 L900,690"/>
   <path class="dep" d="M900,280 L900,330"/>
   <path class="dep" d="M1160,140 L1190,140 L1190,820 L1160,820"/>
@@ -37,7 +37,7 @@
   <text class="devtext" x="600" y="371" text-anchor="middle">dev</text>
 
   <!-- flatmarkdown -->
-  <rect class="box" x="40" y="64" width="520" height="414" rx="8"/>
+  <rect class="box" x="40" y="64" width="520" height="458" rx="8"/>
   <text class="crate" x="60" y="92">flatmarkdown</text>
   <text class="sub" x="60" y="112">Parser: Flat Markdown text to the AST</text>
   <line class="sep" x1="40" y1="124" x2="560" y2="124"/>
@@ -51,11 +51,13 @@
   <text class="code" x="60" y="300"><tspan class="name">split_body</tspan>(body: &amp;str, at: usize) -&gt; (String, String)</text>
   <text class="code" x="60" y="322"><tspan class="name">body_to_file</tspan>(body: &amp;str) -&gt; String</text>
   <text class="code" x="60" y="344"><tspan class="name">body_from_file</tspan>(body: &amp;str) -&gt; String</text>
-  <text class="label" x="60" y="370">PUBLIC METHODS</text>
-  <text class="code" x="60" y="392"><tspan class="name">BodyOptions::relative_page_links</tspan>() -&gt; BodyOptions</text>
-  <text class="label" x="60" y="418">PUBLIC TYPES</text>
-  <text class="code" x="60" y="438">struct BodyOptions, enum LinkResolution</text>
-  <text class="ext" x="60" y="462">External crates: comrak 0.51, serde_json 1</text>
+  <text class="code" x="60" y="366"><tspan class="name">top_level_blocks</tspan>(body: &amp;str) -&gt; usize</text>
+  <text class="code" x="60" y="388"><tspan class="name">split_into_blocks</tspan>(body: &amp;str) -&gt; Vec&lt;String&gt;</text>
+  <text class="label" x="60" y="414">PUBLIC METHODS</text>
+  <text class="code" x="60" y="436"><tspan class="name">BodyOptions::relative_page_links</tspan>() -&gt; BodyOptions</text>
+  <text class="label" x="60" y="462">PUBLIC TYPES</text>
+  <text class="code" x="60" y="482">struct BodyOptions, enum LinkResolution</text>
+  <text class="ext" x="60" y="506">External crates: comrak 0.51, serde_json 1</text>
 
   <!-- flatmarkdown-ast2html-wasm -->
   <rect class="box" x="640" y="64" width="520" height="216" rx="8"/>
