@@ -27,10 +27,14 @@ fn unclosed_bodies() -> Vec<String> {
         "<!DOCTYPE\nabc".to_string(),
         format!(">>>\n{FENCE}\nabc"),
         ">>>\n<!--\nabc".to_string(),
+        ">>> [!NOTE]\nabc".to_string(),
+        ">>> [!TIP] Title\nabc".to_string(),
+        ">>>> [!WARNING]\nabc".to_string(),
+        format!(">>> [!CAUTION]\n{FENCE}\nabc"),
     ]
 }
 
-// 行で開いて行で閉じるブロックは、どれも閉じていなければ見つかる。コードブロック、数式のブロック、複数行の引用、HTMLのブロックである。
+// 行で開いて行で閉じるブロックは、どれも閉じていなければ見つかる。コードブロック、数式のブロック、複数行の引用、複数行のアラート、HTMLのブロックである。
 #[test]
 fn every_block_that_closes_with_a_line_is_found_unclosed() {
     for body in unclosed_bodies() {
