@@ -73,33 +73,36 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
         return Vec::new();
     };
     let value = last.data.borrow().value.clone();
-    match value {
+    let quote = match value {
         NodeValue::MultilineBlockQuote(quote) => {
             let marks = ">".repeat(quote.fence_length);
-            let mut open = vec![OpenBlock {
+            OpenBlock {
                 opening: marks.clone(),
                 closing: marks,
-            }];
-            // A block inside it can be open too. A `>>>` inside it closes it, so no quote is
-            // inside another: two levels at most
-            open.extend(
-                last.last_child()
-                    .and_then(|inner| open_block(inner, &lines)),
-            );
-            open
+            }
         }
-        _ => open_block(last, &lines).into_iter().collect(),
-    }
+        // The type and the title are copied with the marks, as the info string of a fence is
+        NodeValue::Alert(alert) if alert.multiline => OpenBlock {
+            opening: first_line(last, &lines).trim_start().to_string(),
+            closing: ">".repeat(alert.fence_length),
+        },
+        _ => return open_block(last, &lines).into_iter().collect(),
+    };
+    // A block inside it can be open too. A `>>>` inside it closes it, so no quote is inside
+    // another: two levels at most. A `>>>` closes an alert even inside a code block, but the
+    // code block is closed too, so that a split part keeps its code in a code block
+    let mut open = vec![quote];
+    open.extend(
+        last.last_child()
+            .and_then(|inner| open_block(inner, &lines)),
+    );
+    open
 }
 
 /// `node` as an open block, or `None` when it is closed or is no block that closes with a line.
 fn open_block<'a>(node: &'a AstNode<'a>, lines: &[&str]) -> Option<OpenBlock> {
-    let data = node.data.borrow();
-    let first_line = lines
-        .get(data.sourcepos.start.line.saturating_sub(1))
-        .copied()
-        .unwrap_or("");
-    match &data.value {
+    let first_line = first_line(node, lines);
+    match &node.data.borrow().value {
         NodeValue::CodeBlock(code) if code.fenced && !code.closed => Some(OpenBlock {
             opening: first_line.trim_start().to_string(),
             closing: char::from(code.fence_char)
@@ -114,6 +117,14 @@ fn open_block<'a>(node: &'a AstNode<'a>, lines: &[&str]) -> Option<OpenBlock> {
         }
         _ => None,
     }
+}
+
+/// The line of `lines` that `node` starts on.
+fn first_line<'s>(node: &AstNode<'_>, lines: &[&'s str]) -> &'s str {
+    lines
+        .get(node.data.borrow().sourcepos.start.line.saturating_sub(1))
+        .copied()
+        .unwrap_or("")
 }
 
 /// The text that opens an HTML block of `block_type` on its `first_line`, and the text that

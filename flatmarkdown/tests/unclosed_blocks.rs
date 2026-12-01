@@ -27,10 +27,14 @@ fn unclosed_bodies() -> Vec<String> {
         "<!DOCTYPE\nabc".to_string(),
         format!(">>>\n{FENCE}\nabc"),
         ">>>\n<!--\nabc".to_string(),
+        ">>> [!NOTE]\nabc".to_string(),
+        ">>> [!TIP] Title\nabc".to_string(),
+        ">>>> [!WARNING]\nabc".to_string(),
+        format!(">>> [!CAUTION]\n{FENCE}\nabc"),
     ]
 }
 
-// 行で開いて行で閉じるブロックは、どれも閉じていなければ見つかる。コードブロック、数式のブロック、複数行の引用、HTMLのブロックである。
+// 行で開いて行で閉じるブロックは、どれも閉じていなければ見つかる。コードブロック、数式のブロック、複数行の引用、複数行のアラート、HTMLのブロックである。
 #[test]
 fn every_block_that_closes_with_a_line_is_found_unclosed() {
     for body in unclosed_bodies() {
@@ -76,6 +80,15 @@ fn a_code_block_is_closed_with_a_fence_of_its_own_kind() {
         format!("{FENCE}\nabc\n{FENCE}")
     );
     assert_eq!(close_blocks("~~~~\nabc"), "~~~~\nabc\n~~~~");
+}
+
+// 閉じていない複数行のアラートは、開始と同じ長さの`>`の行で閉じる。
+#[test]
+fn a_multiline_alert_is_closed_with_marks_of_its_own_length() {
+    assert_eq!(
+        close_blocks(">>> [!NOTE]\nline one"),
+        ">>> [!NOTE]\nline one\n>>>"
+    );
 }
 
 // どの種類のブロックも、補った本文はもう閉じている。補うのは本文の後ろだけである。
@@ -144,6 +157,27 @@ fn a_code_block_in_a_quote_split_in_two_closes_and_opens_both() {
     let (before, after) = split_body(&body, 9);
     assert_eq!(before, format!(">>>\n{FENCE}\na\n{FENCE}\n>>>"));
     assert_eq!(after, format!(">>>\n{FENCE}\nb\n{FENCE}\n>>>"));
+}
+
+// 複数行のアラートの中で分けると、前の部分は閉じ、後ろの部分には種類と題ごと開始行が写される。
+#[test]
+fn a_multiline_alert_split_in_two_is_opened_again_with_its_type_and_title() {
+    assert_eq!(
+        split_body(">>> [!TIP] Title\nab\n>>>", 18),
+        (
+            ">>> [!TIP] Title\na\n>>>".to_string(),
+            ">>> [!TIP] Title\nb\n>>>".to_string()
+        )
+    );
+}
+
+// 複数行のアラートの中のコードブロックで分けると、前は内側から閉じ、後ろは外側から開く。
+#[test]
+fn a_code_block_in_a_multiline_alert_split_in_two_closes_and_opens_both() {
+    let body = format!(">>> [!NOTE]\n{FENCE}\nab\n{FENCE}\n>>>");
+    let (before, after) = split_body(&body, 17);
+    assert_eq!(before, format!(">>> [!NOTE]\n{FENCE}\na\n{FENCE}\n>>>"));
+    assert_eq!(after, format!(">>> [!NOTE]\n{FENCE}\nb\n{FENCE}\n>>>"));
 }
 
 // どこで分けても、前の部分と後ろの部分は、どちらも閉じている。どの種類のブロックでも同じである。
