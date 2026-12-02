@@ -156,3 +156,113 @@ fn line_range<'a>(node: &'a AstNode<'a>) -> RangeInclusive<usize> {
     let pos = node.data.borrow().sourcepos;
     pos.start.line.saturating_sub(1)..=pos.end.line.saturating_sub(1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use std::mem::{Discriminant, discriminant};
+
+    /// A top-level block with its kind: the kind of its node, as `Paragraph` or `Heading`.
+    struct KindedBlock {
+        lines: RangeInclusive<usize>,
+        kind: Discriminant<NodeValue>,
+    }
+
+    /// The top-level blocks of `text` with their kinds, in the order of their lines. Footnote
+    /// definitions are left out: the parser moves them to the end, even from inside a block.
+    fn kinded_blocks(text: &str) -> Vec<KindedBlock> {
+        let arena = Arena::new();
+        let root = parse_document(&arena, &format!("{text}\n"), &options(false));
+        root.children()
+            .filter(|node| !matches!(node.data.borrow().value, NodeValue::FootnoteDefinition(_)))
+            .map(|node| KindedBlock {
+                lines: line_range(node),
+                kind: discriminant(&node.data.borrow().value),
+            })
+            .collect()
+    }
+
+    /// Whether the lines of `body` from `from` up to `to`, `to` not included, are all blank.
+    fn blank_between(body: &[&str], from: usize, to: usize) -> bool {
+        body[from..to].iter().all(|line| line.trim().is_empty())
+    }
+
+    /// Lines of the top-level blocks, of their marks, of text, and blank lines.
+    fn any_line() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(vec![
+            "",
+            "",
+            "",
+            " ",
+            "a",
+            "b c",
+            "\\",
+            "\\\\",
+            "# h",
+            "===",
+            "=",
+            "--",
+            "---",
+            "***",
+            "- a",
+            "1. a",
+            "- [ ] t",
+            "> a",
+            ">>>",
+            "> [!NOTE]",
+            "```",
+            "    x",
+            "<div>",
+            "<!-- @ -->",
+            "|a|",
+            "|-|",
+            "x|y",
+            "[x]: /u",
+            "[^1]: n",
+            "a[^1]",
+            "$$",
+            "-# s",
+        ])
+    }
+
+    proptest! {
+        // どの本文でも、ページに書く形の最上位のブロックは、元の本文のブロックのうち、空行だけを挟んで続く段落の組を1つにまとめたものと、種類も順序も同じである（ADR 099）。
+        #[test]
+        fn the_blocks_of_the_page_are_those_of_the_body_with_joined_paragraphs(
+            lines in prop::collection::vec(any_line(), 0..14),
+        ) {
+            let body = lines.join("\n");
+            let paragraph = discriminant(&NodeValue::Paragraph);
+            let original = kinded_blocks(&body);
+            let page = kinded_blocks(&body_to_file(&body));
+
+            let mut taken = 0;
+            for block in &page {
+                let joined: Vec<&KindedBlock> = original
+                    .iter()
+                    .filter(|o| block.lines.contains(o.lines.start()))
+                    .collect();
+                let (Some(first), Some(last)) = (joined.first(), joined.last()) else {
+                    return Err(TestCaseError::fail(format!("a new block at {:?}", block.lines)));
+                };
+                prop_assert_eq!(block.kind, first.kind);
+                prop_assert_eq!(block.lines.end(), last.lines.end());
+                // Blank lines at the start of the body join the first paragraph
+                let start = *block.lines.start();
+                prop_assert!(
+                    start == *first.lines.start()
+                        || (start == 0 && block.kind == paragraph
+                            && blank_between(&lines, 0, *first.lines.start()))
+                );
+                for pair in joined.windows(2) {
+                    prop_assert_eq!(pair[0].kind, paragraph);
+                    prop_assert_eq!(pair[1].kind, paragraph);
+                    prop_assert!(blank_between(&lines, pair[0].lines.end() + 1, *pair[1].lines.start()));
+                }
+                taken += joined.len();
+            }
+            prop_assert_eq!(taken, original.len());
+        }
+    }
+}

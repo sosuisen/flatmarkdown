@@ -243,18 +243,26 @@ fn any_line() -> impl Strategy<Value = String> {
     let marked = prop::sample::select(vec![
         "", "\\", "\\\\", FENCE, "~~~", "    x", "<div>", "</div>", "<pre>", "</pre>", "<custom>",
         "<!--", "-->", "- a", "  - b", "1. a", "> a", ">>>", "---", "===", "# h", "|a|", "|-|",
-        "[x]: /u", "$$", "- [ ] t",
+        "[x]: /u", "$$", "- [ ] t", "", "", "para", "=", "--", "x|y", "[^1]: n", "a[^1]", "-# s",
+        "***",
     ])
     .prop_map(str::to_string);
-    prop_oneof![marked, "[a-z \\\\`<>|#*=:/\\[\\]-]{1,6}"]
-        // A line of spaces comes back as a blank line, as ADR 070 says
-        .prop_map(|line| {
-            if line.trim().is_empty() {
-                String::new()
-            } else {
-                line
-            }
-        })
+    // Longer lines, kept apart so that rustfmt keeps the list above short
+    let alerts_and_metadata = prop::sample::select(vec!["> [!NOTE]", ">>> [!NOTE]", "<!-- @ -->"])
+        .prop_map(str::to_string);
+    prop_oneof![
+        marked,
+        alerts_and_metadata,
+        "[a-z \\\\`<>|#*=:/\\[\\]-]{1,6}"
+    ]
+    // A line of spaces that becomes a backslash line comes back empty, as ADR 070 says
+    .prop_map(|line| {
+        if line.trim().is_empty() {
+            String::new()
+        } else {
+            line
+        }
+    })
 }
 
 proptest! {
