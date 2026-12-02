@@ -102,6 +102,14 @@ fn paragraphs_on_each_side_of_another_block_are_joined_on_each_side() {
     );
 }
 
+// 参照の定義で始まる段落の前の空行は、空行のまま書く。`\`の行の後ろでは定義が段落の文になり、`[x]`がリンクでなくなるためである。空行が1つでも2つでも同じである。
+#[test]
+fn a_blank_line_before_a_link_reference_definition_is_kept() {
+    for body in ["[x]\n\n[x]: /u\nb", "[x]\n\n\n[x]: /u\nb"] {
+        assert_eq!(body_to_file(body), body, "{body:?}");
+    }
+}
+
 /// One example of each kind of top-level block, by name.
 const BLOCKS: [(&str, &str); 16] = [
     ("paragraph", "para"),
