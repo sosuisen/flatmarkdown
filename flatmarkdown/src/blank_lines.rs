@@ -17,20 +17,56 @@ const BLANK: &str = "\\";
 /// A line of one backslash may change the blocks after it, as it does not end a paragraph.
 /// [`body_from_file`] does not look at the blocks, so any body comes back as it was.
 pub fn body_to_file(body: &str) -> String {
-    let boundaries = boundaries(body);
-    body.split('\n')
-        .zip(boundaries)
-        .map(|(line, boundary)| {
-            if boundary {
-                BLANK.to_string()
-            } else if is_backslashes(line) {
+    let mut lines: Vec<String> = body
+        .split('\n')
+        .map(|line| {
+            if is_backslashes(line) {
                 format!("{line}{BLANK}")
             } else {
                 line.to_string()
             }
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+    let blocks = blocks(body);
+    let paragraph_at = |test: &dyn Fn(&Block) -> bool| {
+        blocks
+            .iter()
+            .find(|block| block.paragraph && test(block))
+            .map(|block| block.lines.clone())
+    };
+    // The first line and the last line of the paragraphs joined last
+    let mut joined: Option<(usize, usize)> = None;
+    for run in blank_runs(body, &blocks) {
+        let Some(after) = paragraph_at(&|block| *block.lines.start() == run.end() + 1) else {
+            continue;
+        };
+        let first = if *run.start() == 0 {
+            0
+        } else {
+            let Some(before) = paragraph_at(&|block| *block.lines.end() + 1 == *run.start()) else {
+                continue;
+            };
+            match joined {
+                Some((first, last)) if last == *before.end() => first,
+                _ => *before.start(),
+            }
+        };
+        let kept: Vec<String> = lines[run.clone()].to_vec();
+        for line in &mut lines[run.clone()] {
+            *line = BLANK.to_string();
+        }
+        let page = blocks_of(&lines.join("\n"));
+        let one_paragraph = Block {
+            lines: first..=*after.end(),
+            paragraph: true,
+        };
+        if page.contains(&one_paragraph) {
+            joined = Some((first, *after.end()));
+        } else {
+            lines.splice(run, kept);
+        }
+    }
+    lines.join("\n")
 }
 
 /// `body` as it is read from a page: each line of backslashes loses one, so that a line of one
@@ -53,29 +89,43 @@ fn is_backslashes(line: &str) -> bool {
     !line.is_empty() && line.chars().all(|c| c == '\\')
 }
 
-/// Whether each line of `body` is a blank line outside every block, with a block after it.
-/// In a page, such a line ends the item. The blocks are read as `parse_page` reads them.
-fn boundaries(body: &str) -> Vec<bool> {
+/// A top-level block of a body: its lines, 0-based, and whether it is a paragraph.
+#[derive(PartialEq)]
+struct Block {
+    lines: RangeInclusive<usize>,
+    paragraph: bool,
+}
+
+/// The top-level blocks of `body`, as `parse_page` reads them.
+fn blocks(body: &str) -> Vec<Block> {
+    blocks_of(body)
+}
+
+/// The top-level blocks of `text`.
+fn blocks_of(text: &str) -> Vec<Block> {
     let arena = Arena::new();
-    let root = parse_document(&arena, &format!("{body}\n"), &options(false));
-    let blocks: Vec<(RangeInclusive<usize>, bool)> = root
-        .children()
-        .map(|node| {
-            let paragraph = matches!(node.data.borrow().value, NodeValue::Paragraph);
-            (line_range(node), paragraph)
-        })
-        .collect();
-    body.split('\n')
-        .enumerate()
-        .map(|(index, line)| {
-            let before = blocks.iter().rev().find(|(block, _)| *block.end() < index);
-            let after = blocks.iter().find(|(block, _)| *block.start() > index);
-            line.trim().is_empty()
-                && !blocks.iter().any(|(block, _)| block.contains(&index))
-                && after.is_some_and(|(_, paragraph)| *paragraph)
-                && before.is_none_or(|(_, paragraph)| *paragraph)
+    let root = parse_document(&arena, &format!("{text}\n"), &options(false));
+    root.children()
+        .map(|node| Block {
+            lines: line_range(node),
+            paragraph: matches!(node.data.borrow().value, NodeValue::Paragraph),
         })
         .collect()
+}
+
+/// The runs of blank lines of `body` that are outside every block, the first first.
+fn blank_runs(body: &str, blocks: &[Block]) -> Vec<RangeInclusive<usize>> {
+    let mut runs: Vec<RangeInclusive<usize>> = Vec::new();
+    for (index, line) in body.split('\n').enumerate() {
+        if !line.trim().is_empty() || blocks.iter().any(|block| block.lines.contains(&index)) {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if *run.end() + 1 == index => *run = *run.start()..=index,
+            _ => runs.push(index..=index),
+        }
+    }
+    runs
 }
 
 /// The lines of `node`, 0-based.
