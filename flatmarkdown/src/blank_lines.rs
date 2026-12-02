@@ -3,7 +3,7 @@
 //! backslash is no blank line, so the item keeps it.
 
 use crate::ast::options;
-use comrak::nodes::AstNode;
+use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
 use std::ops::RangeInclusive;
 
@@ -58,13 +58,22 @@ fn is_backslashes(line: &str) -> bool {
 fn boundaries(body: &str) -> Vec<bool> {
     let arena = Arena::new();
     let root = parse_document(&arena, &format!("{body}\n"), &options(false));
-    let blocks: Vec<RangeInclusive<usize>> = root.children().map(line_range).collect();
+    let blocks: Vec<(RangeInclusive<usize>, bool)> = root
+        .children()
+        .map(|node| {
+            let paragraph = matches!(node.data.borrow().value, NodeValue::Paragraph);
+            (line_range(node), paragraph)
+        })
+        .collect();
     body.split('\n')
         .enumerate()
         .map(|(index, line)| {
+            let before = blocks.iter().rev().find(|(block, _)| *block.end() < index);
+            let after = blocks.iter().find(|(block, _)| *block.start() > index);
             line.trim().is_empty()
-                && !blocks.iter().any(|block| block.contains(&index))
-                && blocks.iter().any(|block| *block.start() > index)
+                && !blocks.iter().any(|(block, _)| block.contains(&index))
+                && after.is_some_and(|(_, paragraph)| *paragraph)
+                && before.is_none_or(|(_, paragraph)| *paragraph)
         })
         .collect()
 }
