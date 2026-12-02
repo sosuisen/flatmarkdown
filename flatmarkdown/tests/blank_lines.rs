@@ -93,6 +93,15 @@ fn three_paragraphs_are_joined_into_one() {
     assert_eq!(top_level_blocks(&file), 1);
 }
 
+// ほかのブロックを挟んだ段落の組は、それぞれの組の中でつながる。
+#[test]
+fn paragraphs_on_each_side_of_another_block_are_joined_on_each_side() {
+    assert_eq!(
+        body_to_file("a\n\nb\n\n# h\n\nc\n\nd"),
+        "a\n\\\nb\n\n# h\n\nc\n\\\nd"
+    );
+}
+
 /// One example of each kind of top-level block, by name.
 const BLOCKS: [(&str, &str); 16] = [
     ("paragraph", "para"),
