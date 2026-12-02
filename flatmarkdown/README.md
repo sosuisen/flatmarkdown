@@ -75,8 +75,10 @@ All other blank lines are written as they are: those between a paragraph and ano
 A blank line between two blocks ends the item there, so a page splits such a body into one item per block.
 
 `body_to_file` reads the body again with the lines of one backslash.
-When the paragraphs around them would not be one paragraph, the blank lines are kept.
+When the paragraphs around them would not be one paragraph, or would not read as they did, the blank lines are kept.
 For example, in `"a\n\n==="` a line of one backslash would make a setext heading, and in `"a\n\n|-|"` a table.
+In `"a\n\n[x]: /u\nb"` the link reference definition would be text of the paragraph, and `[x]` would be no link.
+The paragraphs are compared by their text and their inline nodes, without line breaks and backslashes.
 
 Every line made only of backslashes gets one more backslash, also inside a code block.
 
