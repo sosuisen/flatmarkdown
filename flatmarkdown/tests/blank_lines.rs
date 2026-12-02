@@ -40,10 +40,10 @@ fn blank_lines_at_the_start_are_written_and_those_at_the_end_are_kept() {
     assert_eq!(body_to_file("\n\na\n\n"), "\\\n\\\na\n\n");
 }
 
-// 見出しと段落のように、最上位のブロックの間の空行も`\`だけの行になる。
+// 見出しと段落のように、段落とほかのブロックの間の空行は、空行のまま書く。ページでは項目の区切りになる（ADR 099）。
 #[test]
-fn a_blank_line_between_a_heading_and_a_paragraph_is_written_as_a_backslash_line() {
-    assert_eq!(body_to_file("# H1\n\nPara"), "# H1\n\\\nPara");
+fn a_blank_line_between_a_heading_and_a_paragraph_is_kept() {
+    assert_eq!(body_to_file("# H1\n\nPara"), "# H1\n\nPara");
 }
 
 // リスト、コードブロック、`>>>`の引用の中の空行は、項目を分けないので変わらない。
