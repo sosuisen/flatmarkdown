@@ -210,8 +210,9 @@ Paragraph 1
 
 ## Blank Lines in a Body
 
-- A blank line at the start of a body, or between two blocks, is written as a line of one backslash (ADR 070 of PetaJournal). Such a line does not end a paragraph, so the item does not split.
-- A line of spaces is a blank line too, and its spaces are not kept. Blank lines inside a list or a code block, and blank lines at the end of a body, are written as they are.
+- A blank line in the middle of a body is written as a line of one backslash only when the blocks before and after it are both paragraphs. A blank line at the start of a body is written as a line of one backslash only when the first block is a paragraph (ADR 070 and ADR 099 of PetaJournal). Such a line does not end a paragraph, so the item does not split.
+- When a line of one backslash would change the paragraph after it into another block, such as a setext heading or a table, or would change what the paragraphs read, such as a link reference definition at the start of the paragraph after it that would be text, the blank line is written as it is.
+- A line of spaces is a blank line too. When it is written as a line of one backslash, its spaces are not kept. All other blank lines, such as those between a paragraph and another block, inside a list or a code block, and at the end of a body, are written as they are.
 - A line made only of backslashes gets one more backslash when it is written, and loses one when it is read. This is also so inside a code block.
 - `body_to_file` and `body_from_file` do this.
 

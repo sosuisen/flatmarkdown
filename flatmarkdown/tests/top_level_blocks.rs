@@ -92,11 +92,11 @@ fn a_body_of_one_block_is_one_part_as_it_is() {
     assert_eq!(split_into_blocks(&body), [body.as_str()]);
 }
 
-// ブロックの間の`\`の行は、後ろのブロックの部分に入る。parse_pageが、その行を後ろの段落の行として読むためである。
+// ブロックの間の`\`の行は、後ろのブロックの部分に入る。parse_pageが、その行を後ろの段落の行として読むためである。flatmarkdown 0.11.0までは、見出しと段落の間の空行もこの行として書いていた。
 #[test]
 fn a_backslash_line_between_blocks_goes_with_the_block_after_it() {
-    let body = body_to_file("# heading\n\npara");
-    assert_eq!(split_into_blocks(&body), ["# heading", "\\\npara"]);
+    let body = "# heading\n\\\npara";
+    assert_eq!(split_into_blocks(body), ["# heading", "\\\npara"]);
 }
 
 // ブロックの間の空行は、どの部分にも入らない。parse_pageが、項目の前後の空行を捨てるためである。
