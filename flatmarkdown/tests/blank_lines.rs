@@ -1,5 +1,6 @@
-//! A blank line in an item body would end the item in a page. In the file, such a line is
-//! written as a line of one backslash, and read back as a blank line (ADR 070 of PetaJournal).
+//! A blank line in an item body would end the item in a page. In the file, a blank line between
+//! two paragraphs is written as a line of one backslash, and read back as a blank line (ADR 070
+//! and ADR 099 of PetaJournal). Other blank lines are written as they are.
 
 use flatmarkdown::{body_from_file, body_to_file, parse_page, top_level_blocks};
 use proptest::prelude::*;

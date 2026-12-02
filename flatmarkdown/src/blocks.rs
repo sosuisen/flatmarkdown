@@ -33,9 +33,9 @@ pub fn has_unclosed_block(body: &str) -> bool {
 /// `body` when it is written into a page. It is the length of [`split_into_blocks`].
 ///
 /// `body` is taken in the form that is written into a page, as [`body_to_file`] gives it:
-/// a blank line between two blocks is a line of one backslash. Such a line does not end a
-/// paragraph. A blank line does, so a body with blank lines may count more blocks than it is
-/// shown with. The body is not converted here.
+/// a blank line between two paragraphs is a line of one backslash. Such a line does not end a
+/// paragraph. A blank line does, so a body with blank lines between paragraphs may count more
+/// blocks than it is shown with. The body is not converted here.
 ///
 /// A footnote definition is no block of its own: it is counted with the block before it, as
 /// `parse_page` puts it into the item before it. An empty body, or one of whitespace only, has
@@ -52,7 +52,8 @@ pub fn top_level_blocks(body: &str) -> usize {
 ///
 /// `body` is taken in the form that is written into a page, as for [`top_level_blocks`], and
 /// so are the parts. A line of backslashes stays in the part of the block that reads it: a line
-/// of one backslash between two blocks begins the paragraph after it. Blank lines at the start
+/// of one backslash between two blocks, as a page written before flatmarkdown 0.11.1 may have,
+/// begins the paragraph after it. Blank lines at the start
 /// and at the end of a part are left out, as `parse_page` leaves them out of an item, and so
 /// are blank lines right after a metadata line. No other line is lost. A footnote definition or
 /// a link reference definition stays in the part before it. A line that reads as an item

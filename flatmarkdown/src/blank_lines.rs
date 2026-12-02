@@ -1,6 +1,8 @@
-//! Blank lines of an item body, written into a page as lines of one backslash (ADR 070 of
-//! PetaJournal). A blank line between two blocks would end the item in a page. A line of one
-//! backslash is no blank line, so the item keeps it.
+//! Blank lines of an item body, written into a page as lines of one backslash (ADR 070 and
+//! ADR 099 of PetaJournal). A blank line between two blocks would end the item in a page. A line
+//! of one backslash is no blank line, so the item keeps it. Only the blank lines between two
+//! paragraphs are written so: a paragraph takes such a line as one of its own lines, while it
+//! would change the shape of other blocks.
 
 use crate::ast::options;
 use comrak::nodes::{AstNode, NodeValue};
@@ -10,12 +12,23 @@ use std::ops::RangeInclusive;
 /// The line that stands for a blank line in a page.
 const BLANK: &str = "\\";
 
-/// `body` as it is written into a page: each blank line between its blocks, or before its
-/// first block, is a line of one backslash. Every line of backslashes gets one more, so that it
-/// is not read as a blank line.
+/// `body` as it is written into a page. A blank line between two top-level paragraphs is a
+/// line of one backslash, and so are all the blank lines when there are more of them. So are the
+/// blank lines at the start of the body when its first block is a paragraph. Every line of
+/// backslashes gets one more, so that it is not read as a blank line.
 ///
-/// A line of one backslash may change the blocks after it, as it does not end a paragraph.
-/// [`body_from_file`] does not look at the blocks, so any body comes back as it was.
+/// A line of one backslash does not end a paragraph, so the two paragraphs are one paragraph in
+/// the page, and the item does not split there. All other blank lines are written as they are:
+/// those between a paragraph and another block, between two other blocks, inside a block, and
+/// at the end. In a page, a blank line between two blocks ends the item.
+///
+/// The body is read again with the backslash lines. When the paragraphs around the blank lines
+/// would not be one paragraph, the blank lines are kept. A line of one backslash may make the
+/// paragraph after it into another block: `a`, a blank line and `===` would be a setext
+/// heading, and `|-|` after it would be the delimiter row of a table.
+///
+/// [`body_from_file`] does not look at the blocks, so any body comes back as it was, except
+/// that a blank line of spaces that became a line of one backslash comes back empty.
 pub fn body_to_file(body: &str) -> String {
     let blocks = blocks(body);
     let mut lines: Vec<String> = body.split('\n').map(escaped).collect();
