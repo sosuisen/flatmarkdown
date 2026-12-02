@@ -239,12 +239,28 @@ mod tests {
             .collect()
     }
 
+    /// What the whole of `text` reads as: its text without backslashes, and the URL of each link,
+    /// in order. Line breaks and the shapes of the blocks are left out. The backslashes are left
+    /// out, as a line of backslashes reads otherwise at the end of a paragraph than inside it.
+    fn reading(text: &str) -> String {
+        let arena = Arena::new();
+        let root = parse_document(&arena, &format!("{text}\n"), &options(false));
+        root.descendants()
+            .filter_map(|node| match &node.data.borrow().value {
+                NodeValue::Text(text) => Some(text.replace('\\', "")),
+                NodeValue::Link(link) => Some(format!("<{}>", link.url)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Whether the lines of `body` from `from` up to `to`, `to` not included, are all blank.
     fn blank_between(body: &[&str], from: usize, to: usize) -> bool {
         body[from..to].iter().all(|line| line.trim().is_empty())
     }
 
-    /// Lines of the top-level blocks, of their marks, of text, and blank lines.
+    /// Lines of the top-level blocks, of their marks, of text, and blank lines. A few are two
+    /// lines, so that a paragraph that starts with a definition comes often.
     fn any_line() -> impl Strategy<Value = &'static str> {
         prop::sample::select(vec![
             "",
@@ -275,6 +291,13 @@ mod tests {
             "|-|",
             "x|y",
             "[x]: /u",
+            // A paragraph that starts with a link reference definition
+            "[x]: /u\n[x]",
+            "[x]: /u\nb",
+            "[x]",
+            "see [x]",
+            "*a",
+            "b*",
             "[^1]: n",
             "a[^1]",
             "$$",
@@ -289,6 +312,8 @@ mod tests {
             lines in prop::collection::vec(any_line(), 0..14),
         ) {
             let body = lines.join("\n");
+            // An element may be two lines
+            let lines: Vec<&str> = body.split('\n').collect();
             let paragraph = discriminant(&NodeValue::Paragraph);
             let original = kinded_blocks(&body);
             let page = kinded_blocks(&body_to_file(&body));
@@ -319,6 +344,15 @@ mod tests {
                 taken += joined.len();
             }
             prop_assert_eq!(taken, original.len());
+        }
+
+        // どの本文でも、ページに書く形は、元の本文と同じ文とリンクを読む。参照の定義が段落の文になったり、リンクが消えたりしない。
+        #[test]
+        fn the_page_reads_the_same_text_and_links_as_the_body(
+            lines in prop::collection::vec(any_line(), 0..14),
+        ) {
+            let body = lines.join("\n");
+            prop_assert_eq!(reading(&body_to_file(&body)), reading(&body));
         }
     }
 }

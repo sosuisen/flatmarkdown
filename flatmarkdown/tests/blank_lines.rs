@@ -110,6 +110,57 @@ fn a_blank_line_before_a_link_reference_definition_is_kept() {
     }
 }
 
+// 本文の先頭の空行の後ろの段落が参照の定義で始まるときは、空行のまま書く。
+#[test]
+fn a_blank_line_at_the_start_before_a_link_reference_definition_is_kept() {
+    for body in ["\n[x]: /u\n[x]", "\n\n[x]: /u\n[x]"] {
+        assert_eq!(body_to_file(body), body, "{body:?}");
+    }
+}
+
+// 3つの段落の2つ目が参照の定義で始まるときは、1つ目と2つ目の間は空行のまま、2つ目と3つ目はつながる。段落の先頭の定義は、後ろに`\`の行が来ても定義のままである。
+#[test]
+fn a_link_reference_definition_in_the_middle_paragraph_joins_only_the_last_two() {
+    assert_eq!(
+        body_to_file("[x]\n\n[x]: /u\nb\n\nc"),
+        "[x]\n\n[x]: /u\nb\n\\\nc"
+    );
+}
+
+// 使われていない参照の定義の前の空行も、空行のまま書く。`\`の行の後ろでは、定義が段落の文として見えてしまうためである。
+#[test]
+fn a_blank_line_before_an_unused_link_reference_definition_is_kept() {
+    let body = "a\n\n[x]: /u\nb";
+    assert_eq!(body_to_file(body), body);
+}
+
+// 後ろに文の続かない参照の定義は、ブロックを作らないので、前後の空行は空行のまま書く。
+#[test]
+fn blank_lines_around_a_link_reference_definition_alone_are_kept() {
+    for body in ["a\n\n[x]: /u", "a\n\n[x]: /u\n\nb", "\n[x]: /u\n\nb"] {
+        assert_eq!(body_to_file(body), body, "{body:?}");
+    }
+}
+
+// 脚注の定義は段落ではないので、その前の空行は空行のまま書く。定義の後ろに文が続いても同じである。
+#[test]
+fn a_blank_line_before_a_footnote_definition_is_kept() {
+    for body in [
+        "a[^1]\n\n[^1]: n",
+        "a[^1]\n\n[^1]: n\nb",
+        "\n[^1]: n\na[^1]",
+    ] {
+        assert_eq!(body_to_file(body), body, "{body:?}");
+    }
+}
+
+// `\`の行でつなぐと、段落をまたいで強調ができるときも、空行のまま書く。段落の読み方が変わるためである。
+#[test]
+fn a_blank_line_that_would_let_emphasis_span_two_paragraphs_is_kept() {
+    let body = "*a\n\nb*";
+    assert_eq!(body_to_file(body), body);
+}
+
 /// One example of each kind of top-level block, by name.
 const BLOCKS: [(&str, &str); 16] = [
     ("paragraph", "para"),
@@ -265,9 +316,16 @@ fn any_line() -> impl Strategy<Value = String> {
         "***",
     ])
     .prop_map(str::to_string);
-    // Longer lines, kept apart so that rustfmt keeps the list above short
-    let alerts_and_metadata = prop::sample::select(vec!["> [!NOTE]", ">>> [!NOTE]", "<!-- @ -->"])
-        .prop_map(str::to_string);
+    // Longer lines, kept apart so that rustfmt keeps the list above short. The last two are a
+    // paragraph that starts with a link reference definition
+    let alerts_and_metadata = prop::sample::select(vec![
+        "> [!NOTE]",
+        ">>> [!NOTE]",
+        "<!-- @ -->",
+        "[x]: /u\n[x]",
+        "[x]: /u\nb",
+    ])
+    .prop_map(str::to_string);
     prop_oneof![
         marked,
         alerts_and_metadata,
