@@ -5,6 +5,7 @@
 //! would change the shape of other blocks.
 
 use crate::ast::options;
+use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
 use std::ops::RangeInclusive;
@@ -95,6 +96,7 @@ fn join(
     run: RangeInclusive<usize>,
     paragraph: &RangeInclusive<usize>,
 ) -> bool {
+    let unjoined = blocks(&lines.join("\n"));
     let kept: Vec<String> = lines[run.clone()].to_vec();
     for line in &mut lines[run.clone()] {
         *line = BLANK.to_string();
@@ -102,6 +104,11 @@ fn join(
     let one_paragraph = Block {
         lines: paragraph.clone(),
         paragraph: true,
+        content: unjoined
+            .iter()
+            .filter(|block| paragraph.contains(block.lines.start()))
+            .map(|block| block.content.as_str())
+            .collect(),
     };
     let joins = blocks(&lines.join("\n")).contains(&one_paragraph);
     if !joins {
@@ -135,6 +142,7 @@ fn is_backslashes(line: &str) -> bool {
 struct Block {
     lines: RangeInclusive<usize>,
     paragraph: bool,
+    content: String,
 }
 
 /// The top-level blocks of `body`, as `parse_page` reads them.
@@ -145,6 +153,28 @@ fn blocks(body: &str) -> Vec<Block> {
         .map(|node| Block {
             lines: line_range(node),
             paragraph: matches!(node.data.borrow().value, NodeValue::Paragraph),
+            content: content(node),
+        })
+        .collect()
+}
+
+/// What `node` reads as: its text and its inline nodes, without its line breaks.
+fn content<'a>(node: &'a AstNode<'a>) -> String {
+    node.children()
+        .flat_map(|child| child.traverse())
+        .filter_map(|edge| match edge {
+            NodeEdge::Start(inner) => match &inner.data.borrow().value {
+                NodeValue::SoftBreak | NodeValue::LineBreak => None,
+                // A line of backslashes reads otherwise at the end of a paragraph than inside
+                // it, as its last backslash breaks the line there. Such lines are kept apart by
+                // body_from_file, so the backslashes are left out of the comparison
+                NodeValue::Text(text) => Some(text.replace('\\', "")),
+                value => Some(format!("{value:?}(")),
+            },
+            NodeEdge::End(inner) => match &inner.data.borrow().value {
+                NodeValue::SoftBreak | NodeValue::LineBreak | NodeValue::Text(_) => None,
+                _ => Some(")".to_string()),
+            },
         })
         .collect()
 }
