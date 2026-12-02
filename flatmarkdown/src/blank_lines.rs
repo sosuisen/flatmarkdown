@@ -24,9 +24,11 @@ const BLANK: &str = "\\";
 /// at the end. In a page, a blank line between two blocks ends the item.
 ///
 /// The body is read again with the backslash lines. When the paragraphs around the blank lines
-/// would not be one paragraph, the blank lines are kept. A line of one backslash may make the
-/// paragraph after it into another block: `a`, a blank line and `===` would be a setext
-/// heading, and `|-|` after it would be the delimiter row of a table.
+/// would not be one paragraph, or would not read as they did, the blank lines are kept. A line
+/// of one backslash may make the paragraph after it into another block: `a`, a blank line and
+/// `===` would be a setext heading, and `|-|` after it would be the delimiter row of a table.
+/// It may also change what the paragraph after it reads: a link reference definition at its
+/// start, as `[x]: /u`, would be text of the paragraph, and `[x]` would be no link.
 ///
 /// [`body_from_file`] does not look at the blocks, so any body comes back as it was, except
 /// that a blank line of spaces that became a line of one backslash comes back empty.
@@ -86,11 +88,13 @@ fn joined_paragraph(
 }
 
 /// Writes the blank lines of `run` in `lines` as backslash lines, when the page then reads
-/// `paragraph` as one paragraph. Otherwise `lines` is left as it was. Whether the backslash lines
-/// were written.
+/// `paragraph` as one paragraph, with the content of the paragraphs it had before. Otherwise
+/// `lines` is left as it was. Whether the backslash lines were written.
 ///
 /// The page is read again, and not guessed from the lines: a backslash line may make the
-/// paragraph after it into another block, such as a setext heading or a table.
+/// paragraph after it into another block, such as a setext heading or a table, or make a link
+/// reference definition at its start into text. The content is that of the page before this
+/// run is written, so that only what this run changes is compared.
 fn join(
     lines: &mut [String],
     run: RangeInclusive<usize>,
@@ -104,17 +108,22 @@ fn join(
     let one_paragraph = Block {
         lines: paragraph.clone(),
         paragraph: true,
-        content: unjoined
-            .iter()
-            .filter(|block| paragraph.contains(block.lines.start()))
-            .map(|block| block.content.as_str())
-            .collect(),
+        content: content_of_lines(&unjoined, paragraph),
     };
     let joins = blocks(&lines.join("\n")).contains(&one_paragraph);
     if !joins {
         lines[run].clone_from_slice(&kept);
     }
     joins
+}
+
+/// The content of the blocks of `blocks` that start in `lines`, one after the other.
+fn content_of_lines(blocks: &[Block], lines: &RangeInclusive<usize>) -> String {
+    blocks
+        .iter()
+        .filter(|block| lines.contains(block.lines.start()))
+        .map(|block| block.content.as_str())
+        .collect()
 }
 
 /// `body` as it is read from a page: each line of backslashes loses one, so that a line of one
@@ -137,7 +146,8 @@ fn is_backslashes(line: &str) -> bool {
     !line.is_empty() && line.chars().all(|c| c == '\\')
 }
 
-/// A top-level block of a body: its lines, 0-based, and whether it is a paragraph.
+/// A top-level block of a body: its lines, 0-based, whether it is a paragraph, and what it reads
+/// as (see [`content`]).
 #[derive(PartialEq)]
 struct Block {
     lines: RangeInclusive<usize>,
@@ -158,7 +168,10 @@ fn blocks(body: &str) -> Vec<Block> {
         .collect()
 }
 
-/// What `node` reads as: its text and its inline nodes, without its line breaks.
+/// What `node` reads as: its text and its inline nodes, nested as they are, without its line
+/// breaks. Two paragraphs joined with backslash lines read as the two one after the other, as
+/// long as the backslash lines change nothing else. A link reference definition is no node, so
+/// it is not in the content until it is read as text.
 fn content<'a>(node: &'a AstNode<'a>) -> String {
     node.children()
         .flat_map(|child| child.traverse())
