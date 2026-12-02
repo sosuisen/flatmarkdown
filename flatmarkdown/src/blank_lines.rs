@@ -17,56 +17,84 @@ const BLANK: &str = "\\";
 /// A line of one backslash may change the blocks after it, as it does not end a paragraph.
 /// [`body_from_file`] does not look at the blocks, so any body comes back as it was.
 pub fn body_to_file(body: &str) -> String {
-    let mut lines: Vec<String> = body
-        .split('\n')
-        .map(|line| {
-            if is_backslashes(line) {
-                format!("{line}{BLANK}")
-            } else {
-                line.to_string()
-            }
-        })
-        .collect();
     let blocks = blocks(body);
-    let paragraph_at = |test: &dyn Fn(&Block) -> bool| {
-        blocks
-            .iter()
-            .find(|block| block.paragraph && test(block))
-            .map(|block| block.lines.clone())
-    };
-    // The first line and the last line of the paragraphs joined last
-    let mut joined: Option<(usize, usize)> = None;
+    let mut lines: Vec<String> = body.split('\n').map(escaped).collect();
+    // The lines of the paragraph that the last joined run made
+    let mut joined: Option<RangeInclusive<usize>> = None;
     for run in blank_runs(body, &blocks) {
-        let Some(after) = paragraph_at(&|block| *block.lines.start() == run.end() + 1) else {
+        let Some(paragraph) = joined_paragraph(&run, &blocks, joined.as_ref()) else {
             continue;
         };
-        let first = if *run.start() == 0 {
-            0
-        } else {
-            let Some(before) = paragraph_at(&|block| *block.lines.end() + 1 == *run.start()) else {
-                continue;
-            };
-            match joined {
-                Some((first, last)) if last == *before.end() => first,
-                _ => *before.start(),
-            }
-        };
-        let kept: Vec<String> = lines[run.clone()].to_vec();
-        for line in &mut lines[run.clone()] {
-            *line = BLANK.to_string();
-        }
-        let page = blocks_of(&lines.join("\n"));
-        let one_paragraph = Block {
-            lines: first..=*after.end(),
-            paragraph: true,
-        };
-        if page.contains(&one_paragraph) {
-            joined = Some((first, *after.end()));
-        } else {
-            lines.splice(run, kept);
+        if join(&mut lines, run, &paragraph) {
+            joined = Some(paragraph);
         }
     }
     lines.join("\n")
+}
+
+/// `line` with one more backslash when it is a line of backslashes, so that it is not read as
+/// a blank line.
+fn escaped(line: &str) -> String {
+    if is_backslashes(line) {
+        format!("{line}{BLANK}")
+    } else {
+        line.to_string()
+    }
+}
+
+/// The lines that one paragraph takes when the blank lines of `run` are backslash lines: from
+/// the paragraph before `run`, or from the start of the body, to the end of the paragraph after
+/// `run`. `None` when `run` does not lie right between two paragraphs, nor right before the
+/// first one. `joined` is the paragraph that the run before made, which the paragraph before
+/// `run` may be the end of.
+fn joined_paragraph(
+    run: &RangeInclusive<usize>,
+    blocks: &[Block],
+    joined: Option<&RangeInclusive<usize>>,
+) -> Option<RangeInclusive<usize>> {
+    let paragraph = |test: &dyn Fn(&RangeInclusive<usize>) -> bool| {
+        blocks
+            .iter()
+            .find(|block| block.paragraph && test(&block.lines))
+            .map(|block| block.lines.clone())
+    };
+    let after = paragraph(&|lines| *lines.start() == run.end() + 1)?;
+    let first = if *run.start() == 0 {
+        0
+    } else {
+        let before = paragraph(&|lines| lines.end() + 1 == *run.start())?;
+        match joined {
+            Some(joined) if joined.end() == before.end() => *joined.start(),
+            _ => *before.start(),
+        }
+    };
+    Some(first..=*after.end())
+}
+
+/// Writes the blank lines of `run` in `lines` as backslash lines, when the page then reads
+/// `paragraph` as one paragraph. Otherwise `lines` is left as it was. Whether the backslash lines
+/// were written.
+///
+/// The page is read again, and not guessed from the lines: a backslash line may make the
+/// paragraph after it into another block, such as a setext heading or a table.
+fn join(
+    lines: &mut [String],
+    run: RangeInclusive<usize>,
+    paragraph: &RangeInclusive<usize>,
+) -> bool {
+    let kept: Vec<String> = lines[run.clone()].to_vec();
+    for line in &mut lines[run.clone()] {
+        *line = BLANK.to_string();
+    }
+    let one_paragraph = Block {
+        lines: paragraph.clone(),
+        paragraph: true,
+    };
+    let joins = blocks(&lines.join("\n")).contains(&one_paragraph);
+    if !joins {
+        lines[run].clone_from_slice(&kept);
+    }
+    joins
 }
 
 /// `body` as it is read from a page: each line of backslashes loses one, so that a line of one
@@ -98,13 +126,8 @@ struct Block {
 
 /// The top-level blocks of `body`, as `parse_page` reads them.
 fn blocks(body: &str) -> Vec<Block> {
-    blocks_of(body)
-}
-
-/// The top-level blocks of `text`.
-fn blocks_of(text: &str) -> Vec<Block> {
     let arena = Arena::new();
-    let root = parse_document(&arena, &format!("{text}\n"), &options(false));
+    let root = parse_document(&arena, &format!("{body}\n"), &options(false));
     root.children()
         .map(|node| Block {
             lines: line_range(node),
