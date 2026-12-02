@@ -46,6 +46,23 @@ fn a_blank_line_between_a_heading_and_a_paragraph_is_kept() {
     assert_eq!(body_to_file("# H1\n\nPara"), "# H1\n\nPara");
 }
 
+// `\`だけの行にすると後ろの段落の形が変わる空行は、空行のまま書く。`===`や`--`はsetext見出しの下線に、`|-|`は表の区切りの行になるためである。先頭の空行でも同じである。
+#[test]
+fn a_blank_line_that_would_change_the_paragraph_after_it_is_kept() {
+    for body in [
+        "a\n\n===",
+        "a\n\n=",
+        "a\n\n--",
+        "a\n\n|-|",
+        "a\n\n\n===",
+        "\n===",
+        "\n\n--",
+        "\n|-|",
+    ] {
+        assert_eq!(body_to_file(body), body, "{body:?}");
+    }
+}
+
 // リスト、コードブロック、`>>>`の引用の中の空行は、項目を分けないので変わらない。
 #[test]
 fn blank_lines_inside_a_list_a_code_block_or_a_quote_are_kept() {
