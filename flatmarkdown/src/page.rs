@@ -2,7 +2,7 @@
 
 use crate::ast::options;
 use crate::body::{BodyOptions, parse_body_with};
-use comrak::nodes::NodeValue;
+use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
 use flatmarkdown_ast::{Item, Page};
 
@@ -127,6 +127,9 @@ fn parse_metadata_line(line: &str) -> Option<ItemMetadata> {
 ///
 /// Why not `str::lines`: it does not split at a `\r` alone. Its line numbers would then differ
 /// from the line numbers of the nodes, and a metadata line would go into the item before it.
+///
+/// Front matter is the one place where the parser ends a line at LF only. The lines of a page
+/// with front matter are split by [`page_lines`].
 pub(crate) fn source_lines(text: &str) -> Vec<&str> {
     let mut lines = Vec::new();
     let mut start = 0;
@@ -226,12 +229,37 @@ pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
     }
 }
 
+/// The lines of the page `input`, numbered as the nodes of `root`, its document, are. After
+/// front matter, they are [`source_lines`]. The parser counts the lines of front matter by LF
+/// only, so a CR alone does not end a line there.
+fn page_lines<'s>(input: &'s str, root: &AstNode<'_>) -> Vec<&'s str> {
+    let front_matter_len = root
+        .first_child()
+        .and_then(|node| match &node.data.borrow().value {
+            NodeValue::FrontMatter(text) => Some(text.len()),
+            _ => None,
+        });
+    let Some(front_matter_len) = front_matter_len else {
+        return source_lines(input);
+    };
+    // The parser leaves a BOM before front matter out of it
+    let bom_len = if input.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let (front_matter, rest) = input.split_at(bom_len + front_matter_len);
+    let mut lines: Vec<&str> = front_matter.split_terminator('\n').collect();
+    lines.extend(source_lines(rest));
+    lines
+}
+
 /// Splits a page into its front matter and the texts of its items. [`parse_page_with`] and
 /// the functions that count the blocks of a body both split with it, so that they agree.
 pub(crate) fn split_page(input: &str) -> (Option<String>, Vec<ItemText>) {
-    let lines = source_lines(input);
     let arena = Arena::new();
     let root = parse_document(&arena, input, &options(true));
+    let lines = page_lines(input, root);
 
     let mut front_matter: Option<String> = None;
     let mut items: Vec<ItemText> = Vec::new();
