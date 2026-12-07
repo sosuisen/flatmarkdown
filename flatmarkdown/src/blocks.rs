@@ -4,7 +4,7 @@
 //! takes the items after it.
 
 use crate::ast::options;
-use crate::page::split_page;
+use crate::page::{source_lines, split_page};
 use crate::parse_page;
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
@@ -73,7 +73,7 @@ pub fn split_into_blocks(body: &str) -> Vec<String> {
 /// metadata line. The blocks are not closed.
 fn blocks(body: &str) -> Vec<String> {
     let page = format!("{BEFORE}\n{body}\n");
-    let lines: Vec<&str> = page.lines().collect();
+    let lines = source_lines(&page);
     split_page(&page)
         .1
         .into_iter()
@@ -128,7 +128,7 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
     if !has_unclosed_block(body) {
         return Vec::new();
     }
-    let lines: Vec<&str> = body.lines().collect();
+    let lines = source_lines(body);
     let arena = Arena::new();
     // A page has a line break after the body. Without it, a line such as `<pre` at the end is
     // read as a paragraph, and not as the HTML block it is in the page

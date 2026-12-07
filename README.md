@@ -67,6 +67,27 @@ When you raise `rust-version`, change the version of the `msrv` job in `.github/
 Clippy warnings do not fail the build.
 Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsafe_code`, `unused_must_use`, `dbg_macro`, `todo`, and `unimplemented`.
 
+### Property tests
+
+Some tests check a property on many inputs with [bolero](https://github.com/camshaft/bolero), such as `flatmarkdown/tests/unclosed_block_properties.rs`.
+`cargo test` runs each of them for about one second with random inputs.
+A failing input is shrunk and printed with its `BOLERO_RANDOM_SEED`.
+The inputs saved in `__fuzz__/<test>/corpus/` and `__fuzz__/<test>/crashes/` next to the test file are run too.
+
+To run them longer, give the time of each test in milliseconds:
+
+```sh
+BOLERO_RANDOM_TEST_TIME_MS=150000 cargo test -p flatmarkdown --test unclosed_block_properties
+```
+
+[cargo-bolero](https://crates.io/crates/cargo-bolero) fuzzes one test, guided by coverage.
+It needs a nightly toolchain, and runs on Linux, macOS, or WSL, not on Windows:
+
+```sh
+cargo install cargo-bolero
+cargo +nightly bolero test -p flatmarkdown closing_leaves_no_block_open_in_any_text -T 5min
+```
+
 ## Release
 
 1. Set `version` in the `Cargo.toml` at the top of the repository. Set the same version in `flatmarkdown-ast` of `[workspace.dependencies]` in that file, in `flatmarkdown-ast2html` of `flatmarkdown-ast2html-wasm/Cargo.toml`, and in `flatmarkdown-ast2html-wasm/package.json`. Set it in the heading of `docs/workspace.svg` too. If the public functions or the dependencies changed, update the rest of that diagram. Merge the change into `main`.
