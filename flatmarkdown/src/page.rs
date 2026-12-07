@@ -122,6 +122,31 @@ fn parse_metadata_line(line: &str) -> Option<ItemMetadata> {
     })
 }
 
+/// The lines of `text`, split where the Markdown parser splits them: at `\n`, at `\r\n`, and at
+/// a `\r` alone. A line break at the end makes no empty line after it, as with `str::lines`.
+///
+/// Why not `str::lines`: it does not split at a `\r` alone. Its line numbers would then differ
+/// from the line numbers of the nodes, and a metadata line would go into the item before it.
+pub(crate) fn source_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut rest = text;
+    while let Some(end) = rest.find(['\n', '\r']) {
+        lines.push(&text[start..start + end]);
+        let break_len = if rest[end..].starts_with("\r\n") {
+            2
+        } else {
+            1
+        };
+        start += end + break_len;
+        rest = &text[start..];
+    }
+    if !rest.is_empty() {
+        lines.push(rest);
+    }
+    lines
+}
+
 /// Returns `true` if the line is empty or contains only whitespace.
 fn is_blank(line: &str) -> bool {
     line.chars().all(char::is_whitespace)
@@ -204,7 +229,7 @@ pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
 /// Splits a page into its front matter and the texts of its items. [`parse_page_with`] and
 /// the functions that count the blocks of a body both split with it, so that they agree.
 pub(crate) fn split_page(input: &str) -> (Option<String>, Vec<ItemText>) {
-    let lines: Vec<&str> = input.lines().collect();
+    let lines = source_lines(input);
     let arena = Arena::new();
     let root = parse_document(&arena, input, &options(true));
 
