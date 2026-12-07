@@ -90,10 +90,10 @@ A step whose program is not there fails, and says what is missing and how to set
 Claude Code runs the hook `.claude/hooks/verify-before-pr.mjs` (set in `.claude/settings.json`) before a Bash or PowerShell command that makes a pull request: `gh pr create` or `gh pr new`, a POST to `.../pulls` or the mutation `createPullRequest` through `gh api`.
 It reads gh however it is written: with global flags (`gh -R o/r pr create`), a path or quotes (`/usr/bin/gh`, `"gh"`), words before it (`env`, `sudo`, `time`, `timeout`, `nohup`, `command`, `exec`, `!`), in `{ }`, `if`, `$( )` or backquotes, after a comment or a line continued with `\`.
 A command that may run gh in a way the hook cannot read through, such as `bash -c "..."`, `eval`, `xargs`, `find -exec` or a variable (`$c`), counts as one when the words of a pull request (`pr create`, `pr new`, `createPullRequest`) are in what it runs: its own words and the here-documents it reads, or the whole command when it uses a variable.
-A command with a control letter (such as NUL) and the words of a pull request counts as one too.
+A command with a control letter (such as NUL) and the words of a pull request counts as one too, and so does a here-document that has those words and no line of its end word (it runs to the end of the command, and may be a `<<` read wrong).
 Words that are only written, in quotes, a here-document or a comment, count as nothing. So a commit message made with `"$(cat <<'EOF' ... EOF)"` that tells of `gh pr create` runs no check, even on a working tree with changes.
 `gh pr create --help` (or `-h`) runs the checks too: `-h` may be the value of a flag (`--title -h`), so the hook does not tell the help apart.
-gh named by a substitution (`` `which gh` pr create ``, `$(which gh) pr create`) counts as one.
+gh named by a substitution at the name of a command (`` `which gh` pr create ``, `$(which gh) pr create`) counts as one; `echo $(date) pr create` does not.
 Some commands that make no pull request count as one, as the hook takes the side of running the checks: `xargs -a list.txt gh issue view`, `bash -c` with a variable in a command whose commit message tells of `gh pr create`, or `sh -c '...' <<'EOF'` with `pr create` in the body. On a working tree with changes they are stopped. Then type the commands one by one.
 The hook runs the jobs that the commits of the branch pick, and stops the pull request when a step fails:
 
