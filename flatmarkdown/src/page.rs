@@ -2,6 +2,7 @@
 
 use crate::ast::options;
 use crate::body::{BodyOptions, parse_body_with};
+use crate::line_breaks::normalized;
 use comrak::nodes::NodeValue;
 use comrak::{Arena, parse_document};
 use flatmarkdown_ast::{Item, Page};
@@ -194,7 +195,7 @@ pub(crate) struct ItemText {
 /// Each CRLF and each CR alone of `input` is read as LF first, front matter included, so the
 /// front matter and the bodies have LF as their line breaks.
 pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
-    let (front_matter, items) = split_page(&crate::line_breaks::normalized(input));
+    let (front_matter, items) = split_page(&normalized(input));
     Page {
         front_matter,
         items: items
@@ -208,6 +209,7 @@ pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
 /// the functions that count the blocks of a body both split with it, so that they agree.
 /// `input` has only LF as line breaks: the callers normalize it first.
 pub(crate) fn split_page(input: &str) -> (Option<String>, Vec<ItemText>) {
+    debug_assert!(!input.contains('\r'), "split_page reads LF only: {input:?}");
     let arena = Arena::new();
     let root = parse_document(&arena, input, &options(true));
     // The input has only LF as line breaks, so these are the lines that the nodes count

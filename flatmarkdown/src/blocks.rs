@@ -20,7 +20,9 @@ const AFTER: &str = "<!-- @ unclosed=\"after\" -->\nafter";
 /// Whether `body` ends inside a block that is still open, such as a fenced code block without
 /// its closing fence. Such a body takes the items after it when it is written into a page.
 pub fn has_unclosed_block(body: &str) -> bool {
-    let body = normalized(body);
+    // `body` is not normalized here: `parse_page` reads every line break of the page as LF. A CR
+    // at the end of `body` and the LF after it are then one line break, not two, but the blank
+    // line after the body is still there, so the page is read the same
     let page = parse_page(&format!("{BEFORE}\n{body}\n\n{AFTER}\n"));
     !page.items.last().is_some_and(|item| {
         item.body == "after"
