@@ -86,3 +86,19 @@ fn front_matter_closed_by_a_lone_carriage_return_is_no_front_matter() {
         (1, Some("1"), "P")
     );
 }
+
+// LFで閉じたfront matterの後ろの項目に、CRLFで終わる`---`の行があっても、front matterはそこまで伸びず、項目は消えない。同じページをLFにしたものと同じに読まれる（#81）。
+#[test]
+fn a_late_dashes_line_with_crlf_does_not_end_the_front_matter() {
+    let page = "---\na\n---\n<!-- @ k=\"1\" -->\nb\n\n<!-- @ k=\"2\" -->\n---\r\nc\n";
+    assert_eq!(items(page)[0], item(1, "1", "b"));
+    assert_eq!(parse_page(page), parse_page(&page.replace("\r\n", "\n")));
+}
+
+// CRだけの改行のページは、同じページをLFにしたものと同じ項目に読まれる。脚注の定義の続きの行は、定義から外れない（#81）。
+#[test]
+fn a_page_of_lone_carriage_returns_is_read_as_the_same_page_with_line_feeds() {
+    let cr = "<!-- @ -->\r\r\r    x\r\r\r\r\r\r\r\r\r\r[^1]: n\r\r    x\r<!-- @@ -->\rZ\r";
+    let lf = cr.replace('\r', "\n");
+    assert_eq!(parse_page(cr), parse_page(&lf));
+}
