@@ -161,6 +161,8 @@ test('the hook runs only when a command runs gh to make a pull request, not when
         'cat <<-E\n\tgh pr create\n\tE',
         'echo \\"gh pr create\\" is a text',
     ];
+    // A command that is let pass is let pass on a tree with changes too: the hook would stop it there
+    write(repo.branch, 'app.txt', 'not committed\n');
     for (const command of texts) assert.equal(answered(repo, command), false, command);
     for (const command of makes) assert.equal(answered(repo, command), true, command);
 });
@@ -451,6 +453,14 @@ test('the hook runs before every way of writing gh that makes a pull request', (
         'gh p\\r cr"ea"te --fill',
         "gh pr create --title 'it''s' --fill",
         'gh api repos/o/r/pulls -X POST -F head=feature -F base=main',
+        // The second review of #88
+        "echo $'it\\'s' ; gh pr create --fill",
+        "echo $'a\\\\' ; gh pr create --fill",
+        'cat <<E\n$(gh pr create --fill)\nE',
+        'cat <<E\nmade `gh pr create --fill`\nE',
+        "echo \"$(cat <<'E'\n(x\nE\n)\"; gh pr create --fill",
+        'echo $((1<<2))\ngh pr create --fill',
+        'echo "$(echo "(")" && gh pr create --fill',
     ];
     for (const command of makes) assert.equal(answered(repo, command), true, command);
 });
@@ -469,8 +479,6 @@ test('the hook runs when gh may make a pull request in a form it cannot read thr
         'echo create | xargs gh pr',
         'xargs -n1 gh pr create < list.txt',
         "bash <<'E'\ngh pr create --fill\nE",
-        'gh my-alias --fill',
-        'gh prc',
         'sudo -E -u me env A=1 nice gh pr create --fill',
         // Found while looking for more ways through
         'find . -maxdepth 0 -exec gh pr create --fill \\;',
@@ -480,6 +488,14 @@ test('the hook runs when gh may make a pull request in a form it cannot read thr
         'xargs -I{} gh pr create --head {} < heads.txt',
         "$'gh' pr create --fill",
         'ssh build-host gh pr create --fill',
+        // The second review of #88: what a program that the hook cannot read runs may come from a
+        // variable or a here-document, and a control letter may hide a word
+        'c="gh pr create --fill"; bash -c "$c"',
+        'c="gh pr create --fill"; eval "$c"',
+        "bash -c \"$(cat <<'E'\ngh pr create --fill\nE\n)\"",
+        "bash -s <<'E' && echo done\ngh pr new\nE",
+        'gh\u0000 pr create --fill',
+        'g\u0001h pr create --fill',
     ];
     for (const command of maybe) assert.equal(answered(repo, command), true, command);
 });
@@ -503,8 +519,48 @@ test('the hook still does not run when the words are only written, not run', () 
         'echo "x" | grep "gh pr create"',
         'cat <<E > notes.md\nrun bash -c "gh pr create" by hand\nE',
         'gh',
+        // The second review of #88: a message of a commit, made by a here-document in `$(...)`
+        "git commit -m \"$(cat <<'EOF'\nfix: the hook\n\ngh pr create is read now\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nfix: the hook\n\nnow `gh pr new` is read\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nfix: the hook\n\n(a paren, then gh pr create\nEOF\n)\" && git push",
+        "cat <<'E'\n$(gh pr create --fill)\nE",
+        // Words in a comment after a program that the hook cannot read
+        'for f in *.md; do bash -c "wc -l $f"; done # see pr new',
+        'bash scripts/x.sh # before gh pr create',
+        "bash -c 'echo hi' && git log --grep 'gh pr create'",
+        "echo $'gh pr create'",
+        // The help of gh
+        'gh pr create --help',
+        'gh pr create -h',
+        'gh api --help',
+        // The commands and the help topics of gh 2.46 that make no pull request
+        'gh cs list',
+        'gh rs list',
+        'gh extensions list',
+        'gh actions',
+        'gh environment',
+        'gh exit-codes',
+        'gh formatting',
+        'gh mintty',
+        'gh reference',
+        // A word that gh does not know is an alias or an extension, which the hook does not read
+        // (README.md)
+        'gh my-alias --fill',
+        'gh prc',
     ];
+    // A command that is let pass is let pass on a tree with changes too: the hook would stop it there
+    write(repo.branch, 'app.txt', 'not committed\n');
     for (const command of texts) assert.equal(answered(repo, command), false, command);
+});
+
+// 長いコマンドも、すぐに読み終える。部分ごとに、コマンド全体を読み直さない（#88の2回目の見直し）。
+test('the hook reads a long command at once', () => {
+    const repo = repository();
+    for (const command of ['bash;'.repeat(60000), 'echo "$(bash)";'.repeat(20000), `${'echo x; '.repeat(30000)}gh pr list`]) {
+        const started = Date.now();
+        assert.equal(answered(repo, command), false, command.slice(0, 40));
+        assert.ok(Date.now() - started < 2000, `${command.slice(0, 20)}: ${Date.now() - started} ms`);
+    }
 });
 
 // フックが落ちても、終わらなくても、PRは通らない。どの道で終わっても、終了コードは0（答えを出した）か2（止める）である。Claude Codeは、そのほかの終了コードを、止めない誤りとして扱うため（#88の見直し）。
@@ -626,11 +682,44 @@ test('the hook stops the pull request when the branch has commits that are not p
     assert.equal(answer.permissionDecision, 'deny');
     assert.match(answer.permissionDecisionReason, /push/);
     assert.deepEqual(answer.ran, []);
-    assert.deepEqual(runHook(repo, 'git push && gh pr create --fill').ran, ['old']);
+    // A push that is not of this branch to origin, or that pushes nothing, does not count
+    for (const command of [
+        'git push origin other && gh pr create --fill',
+        'git push --dry-run && gh pr create --fill',
+        'git push -n origin feature && gh pr create --fill',
+        'git stash push && gh pr create --fill',
+        `git -C "${repo.main}" push; gh pr create --fill`,
+        'git push upstream feature && gh pr create --fill',
+        'git push origin --delete feature && gh pr create --fill',
+        'echo git push && gh pr create --fill',
+    ]) {
+        const stopped = runHook(repo, command);
+        assert.equal(stopped.permissionDecision, 'deny', command);
+        assert.match(stopped.permissionDecisionReason, /push/, command);
+    }
+    for (const command of ['git push && gh pr create --fill', 'git push -u origin HEAD && gh pr create --fill', 'git push origin feature && gh pr create --fill']) {
+        forget(repo);
+        assert.deepEqual(runHook(repo, command).ran, ['old'], command);
+    }
 
     git(repo.branch, 'push', '-q');
     forget(repo);
     assert.deepEqual(runHook(repo).ran, ['old']);
+});
+
+// mainから作り、同じ名前でpushしたブランチは、上流がorigin/mainのままでも、pushしたものとして扱う（#88の2回目の見直し）。
+test('the hook takes a branch as pushed when origin has it, even if its upstream is main', () => {
+    const repo = repository();
+    git(repo.branch, 'switch', '-q', '-c', 'from-main', 'origin/main');
+    assert.equal(git(repo.branch, 'rev-parse', '--abbrev-ref', '@{u}'), 'origin/main');
+    write(repo.branch, 'app.txt', 'three\n');
+    git(repo.branch, 'add', '-A');
+    git(repo.branch, 'commit', '-q', '-m', 'from main');
+    git(repo.branch, 'push', '-q', 'origin', 'from-main');
+
+    const answer = runHook(repo);
+    assert.equal(answer.permissionDecision, undefined, answer.permissionDecisionReason);
+    assert.deepEqual(answer.ran, ['old']);
 });
 
 // 名前を変えただけのファイルも、古い名前と新しい名前の両方で、ジョブを選ぶ。docs/へ移したファイルが、ジョブを選ばなくならないように（#88の見直し）。

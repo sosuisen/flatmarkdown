@@ -7,10 +7,11 @@
 // Run with `node --test "scripts/*.test.mjs"`. The `guard` job of scripts/checks.mjs runs it.
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { JOBS, KINDS, MSRV, MSRV_TOOLCHAIN, NO_JOB, ROOT, TOOLS, errorLines, jobsFor, logFileFor, reportOf, runJob } from './checks.mjs';
 import { tempFolder } from './temp-folder.mjs';
 
@@ -271,6 +272,49 @@ test('the output of a step reaches the log while the step runs', async () => {
     const endedAt = Date.now();
     assert.equal(result.failed, undefined);
     assert.ok(endedAt - firstAt >= 1000, `the first line came ${endedAt - firstAt}ms before the end`);
+});
+
+// 段を回すプロセスが終われば、段が始めたプロセス（cargoなど）も残さず止める。フックが持ち時間で答えて終わっても、Claude Codeに止められても、裏で回り続けないように（#88の2回目の見直し）。Windowsでは確かめていない。
+test('the programs that a step started end when the process that runs the step ends', { skip: process.platform === 'win32' }, async () => {
+    const tmp = tempFolder('flatmarkdown-group-');
+    for (const [how, stop] of [
+        ['exit', child => child],
+        ['SIGTERM', child => child.kill('SIGTERM')],
+        ['SIGINT', child => child.kill('SIGINT')],
+    ]) {
+        const pidFile = join(tmp, `${how}.pid`);
+        const script = join(tmp, `${how}.mjs`);
+        writeFileSync(
+            script,
+            `import { existsSync, readFileSync } from 'node:fs';
+import { runCommand } from ${JSON.stringify(pathToFileURL(join(ROOT, 'scripts', 'checks.mjs')).href)};
+runCommand('sleep 30 & echo $! > "${pidFile}"; wait', { cwd: ${JSON.stringify(tmp)}, env: process.env, log: () => {} });
+setInterval(() => {
+  if (existsSync(${JSON.stringify(pidFile)}) && readFileSync(${JSON.stringify(pidFile)}, 'utf8').trim()) {
+    console.log('started');
+    if (${JSON.stringify(how)} === 'exit') process.exit(0);
+  }
+}, 50);
+`,
+        );
+        const child = spawn(process.execPath, [script], { stdio: ['ignore', 'pipe', 'inherit'] });
+        await new Promise(started => child.stdout.once('data', started));
+        stop(child);
+        await new Promise(ended => (child.exitCode !== null || child.signalCode !== null ? ended() : child.once('exit', ended)));
+        const pid = Number(readFileSync(pidFile, 'utf8'));
+        const alive = () => {
+            try {
+                process.kill(pid, 0);
+                return true;
+            } catch {
+                return false;
+            }
+        };
+        for (let k = 0; k < 40 && alive(); k++) await new Promise(r => setTimeout(r, 50));
+        const left = alive();
+        if (left) process.kill(pid, 'SIGKILL');
+        assert.equal(left, false, `${how}: the program of the step is still running`);
+    }
 });
 
 // 落ちた段は、その出力の終わりを添えて知らせる。あとの段は回さない。
