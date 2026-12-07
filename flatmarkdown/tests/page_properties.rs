@@ -6,7 +6,10 @@
 //! of Markdown ends a line at each of them, but it counts the lines of front matter by LF only,
 //! so a page may have front matter too.
 
+mod common;
+
 use bolero::{TypeGenerator, check};
+use common::{FrontMatter, LineBreak};
 use flatmarkdown::parse_page;
 
 /// Top-level blocks that close themselves, as their lines.
@@ -21,69 +24,6 @@ const BLOCKS: &[&[&str]] = &[
     &["<pre>", "x", "</pre>"],
     &["|a|", "|-|"],
 ];
-
-/// Lines inside front matter, between its two `---` lines.
-const FRONT_MATTER_LINES: &[&str] = &["title: x", "a", "", "tags: [a, b]"];
-
-#[derive(Debug, Clone, Copy, TypeGenerator)]
-enum LineBreak {
-    Lf,
-    CrLf,
-    Cr,
-}
-
-impl LineBreak {
-    fn text(self) -> &'static str {
-        match self {
-            LineBreak::Lf => "\n",
-            LineBreak::CrLf => "\r\n",
-            LineBreak::Cr => "\r",
-        }
-    }
-}
-
-/// A line break that a `---` line of front matter, and the line before the closing one, may end
-/// with. Front matter ends at a line of `---` after a LF only.
-#[derive(Debug, Clone, Copy, TypeGenerator)]
-enum FrontMatterBreak {
-    Lf,
-    CrLf,
-}
-
-impl FrontMatterBreak {
-    fn text(self) -> &'static str {
-        match self {
-            FrontMatterBreak::Lf => "\n",
-            FrontMatterBreak::CrLf => "\r\n",
-        }
-    }
-}
-
-#[derive(Debug, TypeGenerator)]
-struct FrontMatter {
-    opening: FrontMatterBreak,
-    /// The lines inside, each with its line break. The break of the last one is
-    /// `before_closing`.
-    #[generator(bolero::produce::<Vec<(usize, LineBreak)>>().with().len(1usize..4))]
-    lines: Vec<(usize, LineBreak)>,
-    before_closing: FrontMatterBreak,
-    closing: FrontMatterBreak,
-}
-
-impl FrontMatter {
-    fn text(&self) -> String {
-        let mut text = format!("---{}", self.opening.text());
-        for (i, (line, line_break)) in self.lines.iter().enumerate() {
-            text.push_str(FRONT_MATTER_LINES[line % FRONT_MATTER_LINES.len()]);
-            if i + 1 == self.lines.len() {
-                text.push_str(self.before_closing.text());
-            } else {
-                text.push_str(line_break.text());
-            }
-        }
-        text + "---" + self.closing.text()
-    }
-}
 
 /// An item with its metadata line, and one block.
 #[derive(Debug, TypeGenerator)]

@@ -350,6 +350,9 @@ pub fn parse_page(input: &str) -> Page {
 }
 
 #[cfg(test)]
+mod metadata_scanner_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::body::{BodyOptions, LinkResolution};
