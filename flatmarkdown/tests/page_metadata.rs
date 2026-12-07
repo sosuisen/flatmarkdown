@@ -27,3 +27,62 @@ fn a_lone_carriage_return_ends_a_line_of_a_page() {
         Some("1")
     );
 }
+
+/// The level, the property `k`, and the body of each item of `page`.
+fn items(page: &str) -> Vec<(u32, Option<String>, String)> {
+    parse_page(page)
+        .items
+        .into_iter()
+        .map(|item| (item.level, item.properties.get("k").cloned(), item.body))
+        .collect()
+}
+
+fn item(level: u32, k: &str, body: &str) -> (u32, Option<String>, String) {
+    (level, Some(k.to_string()), body.to_string())
+}
+
+// front matterの中のCRだけの改行は、行を分けない。Markdownのパーサーが、front matterの行をLFだけで数えるためである。後ろの項目は、メタデータ行のとおりに読まれる。
+#[test]
+fn a_lone_carriage_return_in_front_matter_does_not_move_the_items_after_it() {
+    let page = "---\ntitle: x\ry\n---\n\n<!-- @ k=\"1\" -->\nP\n\n<!-- @@ k=\"2\" -->\nQ\n";
+    assert_eq!(items(page), [item(1, "1", "P"), item(2, "2", "Q")]);
+    assert_eq!(
+        parse_page(page).front_matter.as_deref(),
+        Some("---\ntitle: x\ry\n---\n\n")
+    );
+
+    let page = "---\na\rb\rc\n---\n\n<!-- @ k=\"1\" -->\n```\ncode\n```\n\n<!-- @ k=\"2\" -->\nQ\n";
+    assert_eq!(
+        items(page),
+        [item(1, "1", "```\ncode\n```"), item(1, "2", "Q")]
+    );
+}
+
+// BOMで始まるページ、CRLFで終わるfront matter、すぐ後ろにメタデータ行のあるfront matterでも、front matterの中のCRだけの改行は、後ろの項目をずらさない。
+#[test]
+fn front_matter_with_a_lone_carriage_return_keeps_the_items_in_any_form() {
+    for page in [
+        "\u{feff}---\ntitle: x\ry\n---\n\n<!-- @ k=\"1\" -->\nP\n",
+        "---\r\ntitle: x\ry\r\n---\r\n<!-- @ k=\"1\" -->\r\nP\r\n",
+        "---\ntitle: x\ry\n---\n<!-- @ k=\"1\" -->\nP\n",
+    ] {
+        assert_eq!(items(page), [item(1, "1", "P")], "{page:?}");
+        assert!(parse_page(page).front_matter.is_some(), "{page:?}");
+    }
+}
+
+// 終わりの`---`の後ろがCRだけの改行なら、front matterではない。そのときも、後ろの項目はメタデータ行のとおりに読まれる。
+#[test]
+fn front_matter_closed_by_a_lone_carriage_return_is_no_front_matter() {
+    let page = parse_page("---\na\n---\r<!-- @ k=\"1\" -->\rP\r");
+    assert_eq!(page.front_matter, None);
+    let last = page.items.last().unwrap();
+    assert_eq!(
+        (
+            last.level,
+            last.properties.get("k").map(String::as_str),
+            last.body.as_str()
+        ),
+        (1, Some("1"), "P")
+    );
+}
