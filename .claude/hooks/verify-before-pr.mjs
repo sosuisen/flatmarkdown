@@ -269,7 +269,8 @@ if (!process.env[HANDED]) {
     }
     let onMain;
     try {
-        onMain = lf(git(HOOK_ROOT, 'show', `origin/main:${HOOK}`));
+        // Quiet: before the hook is on main, git says so on stderr, and that is not an error
+        onMain = lf(execFileSync('git', ['show', `origin/main:${HOOK}`], { cwd: HOOK_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
     } catch {
         onMain = undefined; // not on main yet
     }
