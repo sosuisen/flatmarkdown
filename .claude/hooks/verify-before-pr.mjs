@@ -113,17 +113,41 @@ const OPAQUE = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'pow
 
 // The simple commands of a shell command line, each with `runs`, the part with every quoted text,
 // comment and here-document blanked, `text`, the same part as it was written but for its comments
-// and the bodies of here-documents, `at`, where it starts, and `after`, the letter before it.
-// `line` is what `readLine` gives
+// and the bodies of here-documents, `at`, where it starts, and `line`, what `readLine` gives
 function commandParts(command, line = readLine(command)) {
     const parts = [];
     let start = 0;
     for (let i = 0; i <= line.runs.length; i++) {
         if (i < line.runs.length && !/[\n|;&()`]/.test(line.runs[i])) continue;
-        parts.push({ runs: line.runs.slice(start, i), text: line.code.slice(start, i), at: start, after: line.runs[start - 1] });
+        parts.push({ runs: line.runs.slice(start, i), text: line.code.slice(start, i), at: start, line });
         start = i + 1;
     }
     return parts;
+}
+
+// Whether the part at `at` comes right after a substitution, `$(...)` or backquotes, that stands
+// where the name of a command goes: `` `which gh` pr create ``, but not `echo $(date) pr create`
+// and not a substitution in quotes
+function afterNamingSubstitution(runs, at) {
+    const close = at - 1;
+    let open = -1;
+    if (runs[close] === '`') {
+        open = runs.lastIndexOf('`', close - 1);
+    } else if (runs[close] === ')') {
+        let depth = 0;
+        for (let k = close; k >= 0; k--) {
+            if (runs[k] === ')') depth++;
+            else if (runs[k] === '(' && --depth === 0) {
+                open = runs[k - 1] === '$' ? k - 1 : -1;
+                break;
+            }
+        }
+    }
+    if (open < 0) return false;
+    let from = open;
+    while (from > 0 && !/[\n|;&()`]/.test(runs[from - 1])) from--;
+    // Before it, only the words that run the command after them, or nothing
+    return commandWords(shellWords(runs.slice(from, open))).words.length === 0;
 }
 
 // Reads a command line as the shell does, once from the start to the end. Gives:
@@ -148,10 +172,11 @@ function readLine(command) {
     const blank = (out, from, to) => {
         for (let k = from; k < to; k++) out[k] = ' ';
     };
-    // `$((...))`: arithmetic, where `<<` is a shift, not a here-document. Gives the index after it
+    // `$((...))` and `((...))`: arithmetic, where `<<` is a shift, not a here-document. From the
+    // first parenthesis, gives the index after the one that closes it
     const skipArithmetic = i => {
         let depth = 0;
-        let j = i + 1;
+        let j = i;
         do {
             if (command[j] === '(') depth++;
             else if (command[j] === ')') depth--;
@@ -196,6 +221,12 @@ function readLine(command) {
                 i = readText(i + 1, '"', false) + 1;
             } else if (command.startsWith('$((', i)) {
                 i = skipArithmetic(i + 1);
+            } else if (command.startsWith('((', i) && (i === 0 || /[\s;&|(`]/.test(command[i - 1]))) {
+                i = skipArithmetic(i);
+            } else if (command.startsWith('$[', i)) {
+                // The old form of arithmetic
+                const end = command.indexOf(']', i);
+                i = end < 0 ? n : end + 1;
             } else if (command.startsWith('$(', i)) {
                 i = readCode(i + 2, ')', false) + 1;
             } else if (c === '`') {
@@ -256,6 +287,7 @@ function readLine(command) {
     function readBodies(line) {
         for (const doc of pending.splice(0)) {
             let words = false;
+            let closed = false;
             while (line < n) {
                 const next = command.indexOf('\n', line);
                 const stop = next < 0 ? n : next;
@@ -264,6 +296,7 @@ function readLine(command) {
                     blank(runs, line, stop);
                     blank(code, line, stop);
                     line = stop + 1;
+                    closed = true;
                     break;
                 }
                 words ||= PR_WORDS.test(text);
@@ -276,12 +309,17 @@ function readLine(command) {
                 }
             }
             if (words) bodies.push(doc.at);
+            // A body with no line of its end word runs to the end of the command, as in the shell.
+            // It may be a `<<` read wrong, which hid commands: the words of a pull request in it are
+            // taken as run
+            if (words && !closed) open = true;
         }
         return line;
     }
 
+    let open = false;
     readCode(0, undefined, true);
-    return { runs: runs.join(''), code: code.join(''), ends, bodies };
+    return { runs: runs.join(''), code: code.join(''), ends, bodies, open };
 }
 
 // The first index of the sorted `list` that is `from` or more
@@ -528,12 +566,12 @@ function readApi(args, globalRepository) {
 // What a part of a command does about a pull request: undefined for nothing, `{ how: 'maybe' }`, or
 // what `readGh` gives, with the variables set before the command. `mayRun` is what `opaqueReader`
 // gives
-function readPart({ runs, text, at, after }, mayRun) {
+function readPart({ runs, text, at, line }, mayRun) {
     if (!runs.trim()) return undefined;
     const { env, words } = commandWords(shellWords(text));
     const name = programName(words[0]);
     // A substitution may name gh: `` `which gh` pr create ``
-    if ((after === ')' || after === '`') && words[0] === 'pr' && readGh(words)) return { how: 'maybe', env };
+    if (words[0] === 'pr' && readGh(words) && afterNamingSubstitution(line.runs, at)) return { how: 'maybe', env };
     if (name === 'gh') {
         const read = readGh(words.slice(1));
         return read && { ...read, env };
@@ -650,9 +688,9 @@ const parts = commandParts(command, line);
 const mayRun = opaqueReader(line);
 let made;
 let pr;
-if (CONTROL.test(command) && PR_WORDS.test(command.replace(new RegExp(CONTROL.source, 'g'), ''))) {
-    // A letter that no command needs, in the words of a pull request: what the shell makes of it
-    // is not read
+if (line.open || (CONTROL.test(command) && PR_WORDS.test(command.replace(new RegExp(CONTROL.source, 'g'), '')))) {
+    // A here-document that runs to the end with the words of a pull request, or a letter that no
+    // command needs in those words: what the shell makes of it is not read
     made = 0;
     pr = { how: 'maybe', env: {} };
 } else {
