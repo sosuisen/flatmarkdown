@@ -1,0 +1,506 @@
+//! `parse_page` and `parse_body` take any text without a panic, checked with bolero (#58).
+//!
+//! peta-journal reads `.md` files with `parse_page`. A developer edits those files by hand,
+//! and they come through a cloud sync too, so any text can reach the parser. peta-journal
+//! reads the JSON of the page and turns the `level` of each item into an `i32`.
+//!
+//! `cargo test` runs each property for about one second with random inputs. See the README for
+//! longer runs and for `cargo bolero test`.
+//!
+//! Each property runs on three kinds of input: any string, any bytes read as UTF-8 with
+//! `String::from_utf8_lossy` (as a file with broken bytes would be), and a page made of the
+//! lines of Flat Markdown: [`Page`] below. Random strings almost never hold a metadata line, a
+//! hashtag, a page link, or a block that closes with a line.
+
+mod common;
+
+use bolero::{TypeGenerator, check};
+use flatmarkdown::{
+    BodyOptions, LinkResolution, parse_body, parse_body_with, parse_page, parse_page_with,
+};
+use serde_json::Value;
+
+/// The options of the parser: the default ones, the ones of peta-journal, and other prefixes
+/// of the page links.
+#[derive(Debug, TypeGenerator)]
+enum Options {
+    Default,
+    RelativePageLinks,
+    Prefixes(#[generator(bolero::produce::<Vec<Prefix>>().with().len(0usize..4))] Vec<Prefix>),
+}
+
+#[derive(Debug, TypeGenerator)]
+enum Prefix {
+    Empty,
+    Dot,
+    DotDot,
+    Slash,
+    Hash,
+    Letter,
+}
+
+impl Prefix {
+    fn text(&self) -> &'static str {
+        match self {
+            Prefix::Empty => "",
+            Prefix::Dot => "./",
+            Prefix::DotDot => "../",
+            Prefix::Slash => "/",
+            Prefix::Hash => "#",
+            Prefix::Letter => "p",
+        }
+    }
+}
+
+impl Options {
+    /// The options to give to `parse_page_with` and `parse_body_with`. `None` for the default
+    /// options, which `parse_page` and `parse_body` take.
+    fn body_options(&self) -> Option<BodyOptions> {
+        match self {
+            Options::Default => None,
+            Options::RelativePageLinks => Some(BodyOptions::relative_page_links()),
+            Options::Prefixes(prefixes) => Some(BodyOptions {
+                link_resolution: LinkResolution::On {
+                    prefixes: prefixes.iter().map(|p| p.text().to_string()).collect(),
+                },
+            }),
+        }
+    }
+}
+
+/// A page: maybe a front matter, then lines of Flat Markdown, each with its own line break.
+#[derive(Debug, TypeGenerator)]
+struct Page {
+    front_matter: bool,
+    #[generator(bolero::produce::<Vec<PageLine>>().with().len(0usize..12))]
+    lines: Vec<PageLine>,
+}
+
+impl Page {
+    fn text(&self) -> String {
+        let mut text = if self.front_matter {
+            "---\ntitle: x\n---\n".to_string()
+        } else {
+            String::new()
+        };
+        for line in &self.lines {
+            text.push_str(&line.kind.text());
+            text.push_str(line.line_break.text());
+        }
+        text
+    }
+}
+
+#[derive(Debug, TypeGenerator)]
+struct PageLine {
+    kind: PageLineKind,
+    line_break: LineBreak,
+}
+
+/// The line break after a line. Without one, the next line goes on the same line.
+#[derive(Debug, TypeGenerator)]
+enum LineBreak {
+    Lf,
+    CrLf,
+    Cr,
+    None,
+}
+
+impl LineBreak {
+    fn text(&self) -> &'static str {
+        match self {
+            LineBreak::Lf => "\n",
+            LineBreak::CrLf => "\r\n",
+            LineBreak::Cr => "\r",
+            LineBreak::None => "",
+        }
+    }
+}
+
+#[derive(Debug, TypeGenerator)]
+enum PageLineKind {
+    Metadata(Metadata),
+    Inline(InlineLine),
+    /// Lines that open and close blocks, and other lines of a body
+    Blocks(common::Body),
+}
+
+impl PageLineKind {
+    fn text(&self) -> String {
+        match self {
+            PageLineKind::Metadata(metadata) => metadata.text(),
+            PageLineKind::Inline(line) => line.text(),
+            PageLineKind::Blocks(body) => body.text(),
+        }
+    }
+}
+
+/// A metadata line `<!-- @@ ID key="value" -->`, well formed or broken in many ways.
+#[derive(Debug, TypeGenerator)]
+struct Metadata {
+    leading_space: bool,
+    /// The level. No `@` at all is a broken line.
+    #[generator(0usize..=4)]
+    at_signs: usize,
+    id: Id,
+    #[generator(bolero::produce::<Vec<Property>>().with().len(0usize..4))]
+    properties: Vec<Property>,
+    /// The spaces before each element. None is a broken line.
+    #[generator(0usize..=2)]
+    spaces: usize,
+    #[generator(0usize..=2)]
+    spaces_before_end: usize,
+    end: End,
+}
+
+impl Metadata {
+    fn text(&self) -> String {
+        let mut line = String::new();
+        if self.leading_space {
+            line.push(' ');
+        }
+        line.push_str("<!-- ");
+        line.push_str(&"@".repeat(self.at_signs));
+        let spaces = " ".repeat(self.spaces);
+        if let Some(id) = self.id.text() {
+            line.push_str(&spaces);
+            line.push_str(id);
+        }
+        for property in &self.properties {
+            line.push_str(&spaces);
+            line.push_str(&property.text());
+        }
+        line.push_str(&" ".repeat(self.spaces_before_end));
+        line.push_str(self.end.text());
+        line
+    }
+}
+
+#[derive(Debug, TypeGenerator)]
+enum Id {
+    None,
+    Valid,
+    /// Lower case is not in the tail of an HMTID
+    LowerCaseTail,
+    LetterInDate,
+    Short,
+}
+
+impl Id {
+    fn text(&self) -> Option<&'static str> {
+        match self {
+            Id::None => None,
+            Id::Valid => Some("2026-09-26-18-14-47-32W15WT"),
+            Id::LowerCaseTail => Some("2026-09-26-18-14-47-32w15wt"),
+            Id::LetterInDate => Some("2026-09-2X-18-14-47-32W15WT"),
+            Id::Short => Some("2026-09-26"),
+        }
+    }
+}
+
+#[derive(Debug, TypeGenerator)]
+struct Property {
+    key: Key,
+    #[generator(bolero::produce::<Vec<ValuePiece>>().with().len(0usize..4))]
+    value: Vec<ValuePiece>,
+    quotes: Quotes,
+}
+
+impl Property {
+    fn text(&self) -> String {
+        let value: String = self.value.iter().map(ValuePiece::text).collect();
+        let (open, close) = match self.quotes {
+            Quotes::Both => ("\"", "\""),
+            Quotes::OnlyOpening => ("\"", ""),
+            Quotes::None => ("", ""),
+        };
+        format!("{}={open}{value}{close}", self.key.text())
+    }
+}
+
+#[derive(Debug, TypeGenerator)]
+enum Key {
+    Short,
+    Word,
+    Empty,
+    WithQuote,
+    WithHyphen,
+    Japanese,
+}
+
+impl Key {
+    fn text(&self) -> &'static str {
+        match self {
+            Key::Short => "k",
+            Key::Word => "plan",
+            Key::Empty => "",
+            Key::WithQuote => "k\"",
+            Key::WithHyphen => "a-b",
+            Key::Japanese => "キー",
+        }
+    }
+}
+
+#[derive(Debug, TypeGenerator)]
+enum ValuePiece {
+    Text,
+    Space,
+    EscapedQuote,
+    EscapedBackslash,
+    /// `\` before another character is not an escape of a value
+    OtherEscape,
+    Backslash,
+    Quote,
+    CommentEnd,
+    Equals,
+    Japanese,
+}
+
+impl ValuePiece {
+    fn text(&self) -> &'static str {
+        match self {
+            ValuePiece::Text => "a",
+            ValuePiece::Space => " ",
+            ValuePiece::EscapedQuote => "\\\"",
+            ValuePiece::EscapedBackslash => "\\\\",
+            ValuePiece::OtherEscape => "\\n",
+            ValuePiece::Backslash => "\\",
+            ValuePiece::Quote => "\"",
+            ValuePiece::CommentEnd => "-->",
+            ValuePiece::Equals => "=",
+            ValuePiece::Japanese => "値",
+        }
+    }
+}
+
+#[derive(Debug, TypeGenerator)]
+enum Quotes {
+    Both,
+    OnlyOpening,
+    None,
+}
+
+/// The end of a metadata line. Whitespace after `-->` is allowed; text after it is not.
+#[derive(Debug, TypeGenerator)]
+enum End {
+    Close,
+    CloseAndSpace,
+    CloseAndTab,
+    CloseAndIdeographicSpace,
+    CloseAndText,
+    Missing,
+    Twice,
+}
+
+impl End {
+    fn text(&self) -> &'static str {
+        match self {
+            End::Close => "-->",
+            End::CloseAndSpace => "--> ",
+            End::CloseAndTab => "-->\t",
+            End::CloseAndIdeographicSpace => "-->\u{3000}",
+            End::CloseAndText => "--> x",
+            End::Missing => "",
+            End::Twice => "-->-->",
+        }
+    }
+}
+
+/// Inline syntax of Flat Markdown and of the comrak extensions it turns on, with the marks
+/// that the parser puts into a body while it works (U+FDD0 to U+FDD2).
+const INLINES: &[&str] = &[
+    "a",
+    "日本語",
+    "#tag",
+    "#a/b",
+    "#a/",
+    "#/a",
+    "#日本",
+    "#",
+    "##",
+    "\\#tag",
+    "\\",
+    "[p](./p.md)",
+    "[p](../d/p.md#2026-09-26-18-14-47-32W15WT)",
+    "[p](./p.md#)",
+    "[#tag](./tag.md)",
+    "[#t/](../t/.md)",
+    "[x](./.md)",
+    "[x](./ .md)",
+    "[x](./a\\#b.md)",
+    "[x](https://example.com)",
+    "<./p.md>",
+    "[[p]]",
+    "[[p#id|label]]",
+    "[[#id]]",
+    "[[]]",
+    "[[#]]",
+    "[[|l]]",
+    "![a](i.png#w=300&h=240)",
+    "![a](v.mp4#autoplay&w=)",
+    "![a](./p.md#&=)",
+    "[^1]",
+    "[^Note]",
+    "[^__inline_1]",
+    "^[note]",
+    "[^1]: d",
+    "*e*",
+    "**s**",
+    "~~d~~",
+    "==h==",
+    "^s^",
+    "~s~",
+    "||sp||",
+    "__u__",
+    "`c`",
+    "$`m`$",
+    "$m$",
+    ":smile:",
+    "<b>",
+    "<!-- @ -->",
+    "-->",
+    "|",
+    "[",
+    "]",
+    "(",
+    ")",
+    "\u{FDD0}",
+    "\u{FDD1}",
+    "\u{FDD2}",
+];
+
+/// A line of inline syntax, after a mark of a heading, a list item, a quote, and so on.
+#[derive(Debug, TypeGenerator)]
+struct InlineLine {
+    mark: LineMark,
+    #[generator(bolero::produce::<Vec<Inline>>().with().len(1usize..5))]
+    inlines: Vec<Inline>,
+}
+
+impl InlineLine {
+    fn text(&self) -> String {
+        let mut line = self.mark.text();
+        for inline in &self.inlines {
+            if inline.space_before {
+                line.push(' ');
+            }
+            line.push_str(INLINES[inline.index]);
+        }
+        line
+    }
+}
+
+#[derive(Debug, TypeGenerator)]
+struct Inline {
+    space_before: bool,
+    #[generator(0..INLINES.len())]
+    index: usize,
+}
+
+#[derive(Debug, TypeGenerator)]
+enum LineMark {
+    None,
+    /// `#` marks of a heading. Seven or more make no heading.
+    Heading(#[generator(1usize..=7)] usize),
+    ListItem,
+    Task,
+    OtherTask,
+    Ordered,
+    Quote,
+    Subtext,
+    /// The underline of a setext heading, before the text of the line
+    Setext,
+    Table,
+}
+
+impl LineMark {
+    fn text(&self) -> String {
+        match self {
+            LineMark::None => String::new(),
+            LineMark::Heading(marks) => format!("{} ", "#".repeat(*marks)),
+            LineMark::ListItem => "- ".to_string(),
+            LineMark::Task => "- [ ] ".to_string(),
+            LineMark::OtherTask => "- [>] ".to_string(),
+            LineMark::Ordered => "1. ".to_string(),
+            LineMark::Quote => "> ".to_string(),
+            LineMark::Subtext => "-# ".to_string(),
+            LineMark::Setext => "===\n".to_string(),
+            LineMark::Table => "|a|b|\n|-|-|\n|".to_string(),
+        }
+    }
+}
+
+/// `parse_page` gives back a page whose JSON is valid, and the level of each item fits in an
+/// `i32`. It does not panic either.
+fn page_json_is_valid(input: &str, options: &Options) {
+    let page = match options.body_options() {
+        None => parse_page(input),
+        Some(options) => parse_page_with(input, &options),
+    };
+    let json = page.to_json();
+    let value: Value =
+        serde_json::from_str(&json).unwrap_or_else(|e| panic!("{input:?} gave {json:?}: {e}"));
+    let items = value["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{input:?} gave {json:?}"));
+    for item in items {
+        let level = item["level"].as_u64().map(i32::try_from);
+        assert!(matches!(level, Some(Ok(_))), "{input:?} gave {json:?}");
+    }
+}
+
+/// `parse_body` and `parse_body_with` do not panic.
+fn body_parses(input: &str, options: &Options) {
+    let _ast = match options.body_options() {
+        None => parse_body(input),
+        Some(options) => parse_body_with(input, &options),
+    };
+}
+
+// どの文字列をparse_pageに渡しても、panicせず、JSONは正しく、項目のlevelはi32に収まる。
+#[test]
+fn page_of_any_text_has_valid_json() {
+    check!()
+        .with_type::<(String, Options)>()
+        .for_each(|(input, options)| page_json_is_valid(input, options));
+}
+
+// どのバイト列をUTF-8として読んでparse_pageに渡しても、panicせず、JSONは正しく、項目のlevelはi32に収まる。
+#[test]
+fn page_of_any_bytes_has_valid_json() {
+    check!()
+        .with_type::<(Vec<u8>, Options)>()
+        .for_each(|(bytes, options)| page_json_is_valid(&String::from_utf8_lossy(bytes), options));
+}
+
+// Flat Markdownの行でできた、どのページをparse_pageに渡しても、panicせず、JSONは正しく、項目のlevelはi32に収まる。
+#[test]
+fn page_of_flat_markdown_lines_has_valid_json() {
+    check!()
+        .with_type::<(Page, Options)>()
+        .for_each(|(page, options)| page_json_is_valid(&page.text(), options));
+}
+
+// どの文字列も、parse_bodyとparse_body_withはpanicせずに解析する。
+#[test]
+fn any_text_parses_as_a_body() {
+    check!()
+        .with_type::<(String, Options)>()
+        .for_each(|(input, options)| body_parses(input, options));
+}
+
+// どのバイト列も、UTF-8として読めば、parse_bodyとparse_body_withはpanicせずに解析する。
+#[test]
+fn any_bytes_parse_as_a_body() {
+    check!()
+        .with_type::<(Vec<u8>, Options)>()
+        .for_each(|(bytes, options)| body_parses(&String::from_utf8_lossy(bytes), options));
+}
+
+// Flat Markdownの行でできた、どの本文も、parse_bodyとparse_body_withはpanicせずに解析する。
+#[test]
+fn flat_markdown_lines_parse_as_a_body() {
+    check!()
+        .with_type::<(Page, Options)>()
+        .for_each(|(page, options)| body_parses(&page.text(), options));
+}
