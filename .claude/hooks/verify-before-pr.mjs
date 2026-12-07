@@ -11,10 +11,11 @@
 // - A command that makes a pull request is `gh pr create` (or `gh pr new`), a POST to `.../pulls`
 //   through `gh api`, or the mutation createPullRequest through `gh api graphql`, however gh is
 //   written: with its global flags, a path, quotes, or words before it (`env`, `sudo`, `time`, ...).
-//   A command that may run gh in a way that cannot be read (`bash -c`, `eval`, `xargs`, a variable,
-//   an alias of gh) is taken as one when the words of a pull request are in it. Words that are only
-//   written (in quotes, in a here-document, in a comment) run nothing. README.md lists what the hook
-//   cannot see, such as a script file that runs gh.
+//   A command that may run gh in a way that cannot be read (`bash -c`, `eval`, `xargs`, a variable)
+//   is taken as one when the words of a pull request are in what it runs. Words that are only
+//   written (in quotes, in a here-document, in a comment, such as a commit message) run nothing.
+//   README.md lists what the hook cannot see, such as a script file or an alias of gh.
+//   The command is read once from the start to the end, so a long one takes no longer than its length.
 // - Only a pull request of this repository is checked: the one that the command names (`-R`,
 //   `--repo`, GH_REPO, the path of gh api), or else the one of the folder where gh runs. That folder
 //   is the folder of the session after each `cd` of the command, and its checkout is the one checked.
@@ -29,7 +30,12 @@
 // - Claude Code lets the command run when a hook fails, unless the hook sets `onFailure: "block"`
 //   (.claude/settings.json), or exits with 2. So every end but an answer exits with 2: an error, a
 //   promise that never settles. A check that runs past DEADLINE is stopped with a "deny", before the
-//   timeout of the setting, for a Claude Code too old to read `onFailure`.
+//   timeout of the setting, for a Claude Code too old to read `onFailure`. The programs of its steps
+//   end with the hook (scripts/checks.mjs).
+// - The handlers of the end are set before the command is read: an error of this reader, or an
+//   input that is not JSON, stops every command of Bash, not only a pull request. That is meant: a
+//   broken hook must not let a pull request through. Mending the hook (Edit is not stopped) brings
+//   the commands back.
 // - The newer of main and the branch is used, for every file of the checks (VERIFICATION).
 //   Claude Code runs this script from the checkout where it started, which must be on main. So a
 //   branch made before the hook still gets it. When main changed a file of the checks after the
@@ -68,48 +74,13 @@ function answer(decision, reason, context) {
 
 // --- Reading a command ---
 
-// The words of a pull request, anywhere in a command that runs something the hook cannot read
+// The words of a pull request, in what a program that the hook cannot read runs
 const PR_WORDS = /\bpr\s+(?:create|new)\b|createPullRequest/;
-// The commands of gh itself (gh 2.x). Another word after gh is an alias or an extension, which may
-// make a pull request
-const GH_COMMANDS = new Set([
-    'accessibility',
-    'agent-task',
-    'alias',
-    'api',
-    'attestation',
-    'auth',
-    'browse',
-    'cache',
-    'co',
-    'codespace',
-    'completion',
-    'config',
-    'copilot',
-    'extension',
-    'ext',
-    'gist',
-    'gpg-key',
-    'help',
-    'issue',
-    'label',
-    'licenses',
-    'org',
-    'pr',
-    'preview',
-    'project',
-    'release',
-    'repo',
-    'ruleset',
-    'run',
-    'search',
-    'secret',
-    'ssh-key',
-    'status',
-    'variable',
-    'version',
-    'workflow',
-]);
+const PR_WORDS_ALL = new RegExp(PR_WORDS.source, 'g');
+// The letters that no command needs, which may hide a word from this reader
+const CONTROL = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+// A variable or a parameter: what it holds is set elsewhere, and may be anything
+const VARIABLE = /\$[A-Za-z_{@*#?!0-9]/g;
 // The words that run the command after them, with the options of each that take a value
 const PREFIXES = {
     '!': [],
@@ -140,104 +111,218 @@ const PREFIXES = {
 // read through
 const OPAQUE = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell', 'cmd', 'eval', 'source', '.', 'xargs', 'parallel', 'watch', 'script', 'su']);
 
-// The simple commands of a shell command line. `runs` is the part with every quoted text, comment
-// and here-document blanked, and `text` is the same part as it was written
-function commandParts(command) {
-    const blanked = blankTexts(command);
+// The simple commands of a shell command line, each with `runs`, the part with every quoted text,
+// comment and here-document blanked, `text`, the same part as it was written, and `at`, where it
+// starts. `line` is what `readLine` gives
+function commandParts(command, line = readLine(command)) {
     const parts = [];
     let start = 0;
-    for (let i = 0; i <= blanked.length; i++) {
-        if (i < blanked.length && !/[\n|;&()`]/.test(blanked[i])) continue;
-        parts.push({ runs: blanked.slice(start, i), text: command.slice(start, i) });
+    for (let i = 0; i <= line.runs.length; i++) {
+        if (i < line.runs.length && !/[\n|;&()`]/.test(line.runs[i])) continue;
+        parts.push({ runs: line.runs.slice(start, i), text: command.slice(start, i), at: start });
         start = i + 1;
     }
     return parts;
 }
 
-// The command with the inside of each quoted text, each comment and the body of each here-document
-// turned into spaces, so that every place keeps its index. A command substitution, `$(...)` or
-// backquotes, inside double quotes still runs, so it is kept. A backslash at the end of a line joins
-// the lines
-function blankTexts(command) {
-    const out = [...command];
-    const blank = (from, to) => {
+// Reads a command line as the shell does, once from the start to the end. Gives:
+// - `runs`: the command with the inside of each quoted text, each comment and the body of each
+//   here-document turned into spaces, so that every place keeps its index. A command substitution,
+//   `$(...)` or backquotes, runs wherever it is (in double quotes, in a here-document whose end word
+//   is not quoted), so it is read with the same rules as the line, and kept
+// - `code`: the command with only the comments and the bodies blanked
+// - `ends`: the places that end a command of the line itself, outside every substitution
+// - `bodies`: where each here-document whose body has the words of a pull request starts (`<<`)
+function readLine(command) {
+    const n = command.length;
+    // By UTF-16 units, as the indexes of the string: `[...s]` would split by code points
+    const runs = command.split('');
+    const code = command.split('');
+    const ends = new Uint8Array(n + 1);
+    ends[n] = 1;
+    const bodies = [];
+    const pending = [];
+    const blank = (out, from, to) => {
         for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' ';
     };
-    const heredocs = [];
-    let i = 0;
-    while (i < command.length) {
-        const c = command[i];
-        if (c === '\\') {
-            if (command[i + 1] === '\n') out[i + 1] = ' ';
-            out[i] = ' ';
-            i += 2;
-        } else if (c === '#' && (i === 0 || /[\s;&|()`]/.test(command[i - 1]))) {
-            const end = command.indexOf('\n', i);
-            const stop = end < 0 ? command.length : end;
-            blank(i, stop);
-            i = stop;
-        } else if (c === "'") {
-            const end = command.indexOf("'", i + 1);
-            const close = end < 0 ? command.length : end;
-            blank(i + 1, close);
-            i = close + 1;
-        } else if (c === '"') {
-            let j = i + 1;
-            let from = j;
-            while (j < command.length && command[j] !== '"') {
-                if (command[j] === '\\') {
-                    j += 2;
-                } else if (command.startsWith('$(', j)) {
-                    blank(from, j);
-                    // From the parenthesis after `$`, up to the one that closes it
-                    j++;
-                    let depth = 0;
-                    do {
-                        if (command[j] === '(') depth++;
-                        else if (command[j] === ')') depth--;
-                        j++;
-                    } while (j < command.length && depth > 0);
-                    from = j;
-                } else if (command[j] === '`') {
-                    blank(from, j);
-                    const end = command.indexOf('`', j + 1);
-                    j = end < 0 ? command.length : end + 1;
-                    from = j;
-                } else {
-                    j++;
+    // `$((...))`: arithmetic, where `<<` is a shift, not a here-document. Gives the index after it
+    const skipArithmetic = i => {
+        let depth = 0;
+        let j = i + 1;
+        do {
+            if (command[j] === '(') depth++;
+            else if (command[j] === ')') depth--;
+            j++;
+        } while (j < n && depth > 0);
+        return j;
+    };
+
+    // Code from `i` up to `stop` (`)` of `$(`, or a backquote). Gives the index of the stop, or n
+    function readCode(i, stop, outer) {
+        let depth = 0;
+        while (i < n) {
+            const c = command[i];
+            if (c === stop && (stop === '`' || depth === 0)) return i;
+            if (c === '\\') {
+                // A backslash at the end of a line joins the lines
+                runs[i] = ' ';
+                if (command[i + 1] === '\n') {
+                    runs[i + 1] = ' ';
+                    code[i] = ' ';
+                    code[i + 1] = ' ';
                 }
-            }
-            blank(from, Math.min(j, command.length));
-            i = j + 1;
-        } else if (command.startsWith('<<', i) && command[i + 2] !== '<') {
-            const word = command.slice(i + 2).match(/^(-?)\s*(["']?)(\w+)\2/);
-            if (word) {
-                heredocs.push({ end: word[3], tabs: word[1] === '-' });
-                i += 2 + word[0].length;
-            } else {
                 i += 2;
+            } else if (c === '#' && (i === 0 || /[\s;&|()`]/.test(command[i - 1]))) {
+                const end = command.indexOf('\n', i);
+                const stop = end < 0 ? n : end;
+                blank(runs, i, stop);
+                blank(code, i, stop);
+                i = stop;
+            } else if (c === '$' && command[i + 1] === "'") {
+                // $'...' takes `\'` as a quote in the text
+                let j = i + 2;
+                while (j < n && command[j] !== "'") j += command[j] === '\\' ? 2 : 1;
+                blank(runs, i + 2, Math.min(j, n));
+                i = j + 1;
+            } else if (c === "'") {
+                const end = command.indexOf("'", i + 1);
+                const close = end < 0 ? n : end;
+                blank(runs, i + 1, close);
+                i = close + 1;
+            } else if (c === '"') {
+                i = readText(i + 1, '"', false) + 1;
+            } else if (command.startsWith('$((', i)) {
+                i = skipArithmetic(i + 1);
+            } else if (command.startsWith('$(', i)) {
+                i = readCode(i + 2, ')', false) + 1;
+            } else if (c === '`') {
+                i = readCode(i + 1, '`', false) + 1;
+            } else if (command.startsWith('<<', i) && command[i + 2] !== '<') {
+                const word = command.slice(i + 2, i + 258).match(/^(-?)[ \t]*(\\?)(["']?)([\w.-]+)\3/);
+                if (word) {
+                    pending.push({ end: word[4], tabs: word[1] === '-', quoted: Boolean(word[2] || word[3]), at: i });
+                    i += 2 + word[0].length;
+                } else {
+                    i += 2;
+                }
+            } else if (c === '\n' && pending.length > 0) {
+                if (outer) ends[i] = 1;
+                i = readBodies(i + 1);
+            } else {
+                if (c === '(') depth++;
+                if (c === ')') depth--;
+                if (outer && /[\n;&|()]/.test(c)) ends[i] = 1;
+                i++;
             }
-        } else if (c === '\n' && heredocs.length > 0) {
-            // The bodies start on the next line, one after another, each up to its line of the end word
-            let line = i + 1;
-            for (const { end, tabs } of heredocs.splice(0)) {
-                while (line < command.length) {
-                    const next = command.indexOf('\n', line);
-                    const stop = next < 0 ? command.length : next;
-                    const body = command.slice(line, stop);
-                    blank(line, stop);
+        }
+        return n;
+    }
+
+    // Text up to `close` (a double quote, or the end of a line of a here-document) where only the
+    // substitutions run. The text is blanked in `runs`, and in `code` too when it is a `body`. Gives
+    // the index of the close, or n
+    function readText(i, close, body) {
+        let from = i;
+        const flush = to => {
+            blank(runs, from, to);
+            if (body) blank(code, from, to);
+        };
+        while (i < n && command[i] !== close) {
+            if (command[i] === '\\') {
+                i += 2;
+            } else if (command.startsWith('$((', i)) {
+                i = skipArithmetic(i + 1);
+            } else if (command.startsWith('$(', i)) {
+                flush(i);
+                i = readCode(i + 2, ')', false) + 1;
+                from = i;
+            } else if (command[i] === '`') {
+                flush(i);
+                i = readCode(i + 1, '`', false) + 1;
+                from = i;
+            } else {
+                i++;
+            }
+        }
+        flush(Math.min(i, n));
+        return Math.min(i, n);
+    }
+
+    // The bodies of the here-documents of the line before, from `line`: one after another, each up to
+    // its line of the end word. Gives the index after the last
+    function readBodies(line) {
+        for (const doc of pending.splice(0)) {
+            let words = false;
+            while (line < n) {
+                const next = command.indexOf('\n', line);
+                const stop = next < 0 ? n : next;
+                const text = command.slice(line, stop);
+                if ((doc.tabs ? text.replace(/^\t+/, '') : text) === doc.end) {
+                    blank(runs, line, stop);
+                    blank(code, line, stop);
                     line = stop + 1;
-                    if ((tabs ? body.replace(/^\t+/, '') : body) === end) break;
+                    break;
+                }
+                words ||= PR_WORDS.test(text);
+                if (doc.quoted) {
+                    blank(runs, line, stop);
+                    blank(code, line, stop);
+                    line = stop + 1;
+                } else {
+                    line = readText(line, '\n', true) + 1;
                 }
             }
-            // On to the line break after the last body: the bodies are done, so it is passed next
-            i = line - 1;
-        } else {
-            i++;
+            if (words) bodies.push(doc.at);
         }
+        return line;
     }
-    return out.join('');
+
+    readCode(0, undefined, true);
+    return { runs: runs.join(''), code: code.join(''), ends, bodies };
 }
+
+// The first index of the sorted `list` that is `from` or more
+function firstFrom(list, from) {
+    let low = 0;
+    let high = list.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (list[mid] < from) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
+// Whether a program that the hook cannot read, in the command of the line that starts at `at`, may
+// be given the words of a pull request. It looks only at what is run, not at comments and the bodies
+// of here-documents, and only at that command of the line, with the bodies that it reads: a commit
+// message or a comment elsewhere that tells of `gh pr create` runs nothing. When the command uses a
+// variable, the words may be set anywhere in the line, so the whole line is looked at. Each answer
+// takes a search of lists made once, so that a long line is read at once
+function opaqueReader(line) {
+    const n = line.code.length;
+    // The end of the command of the line that goes on at each place
+    const endAt = new Int32Array(n + 1);
+    endAt[n] = n;
+    for (let k = n - 1; k >= 0; k--) endAt[k] = line.ends[k] ? k : endAt[k + 1];
+    const words = [...line.code.matchAll(PR_WORDS_ALL)].map(m => [m.index, m.index + m[0].length]);
+    const starts = words.map(([start]) => start);
+    const variables = [...line.code.matchAll(VARIABLE)].map(m => m.index);
+    const anywhere = words.length > 0;
+    const within = (list, from, to) => {
+        const k = firstFrom(list, from);
+        return k < list.length && list[k] < to;
+    };
+    return at => {
+        const end = endAt[at];
+        if (within(variables, at, end)) return anywhere;
+        const k = firstFrom(starts, at);
+        return (k < words.length && words[k][1] <= end) || within(line.bodies, at, end);
+    };
+}
+
+// The letters that a backslash tells in $'...'
+const ESCAPES = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
 
 // The words of a part of a command, as the shell passes them on: quotes and backslashes taken away.
 // A comment ends them. A quote that is not closed runs to the end
@@ -257,6 +342,21 @@ function shellWords(text) {
         } else if (c === '\\') {
             if (text[i + 1] !== '\n') add(text[i + 1] ?? '');
             i += 2;
+        } else if (c === '$' && text[i + 1] === "'") {
+            // $'...': a backslash tells a letter
+            let j = i + 2;
+            let s = '';
+            while (j < text.length && text[j] !== "'") {
+                if (text[j] === '\\' && j + 1 < text.length) {
+                    s += ESCAPES[text[j + 1]] ?? text[j + 1];
+                    j += 2;
+                } else {
+                    s += text[j];
+                    j++;
+                }
+            }
+            add(s);
+            i = j + 1;
         } else if (c === "'") {
             const end = text.indexOf("'", i + 1);
             const close = end < 0 ? text.length : end;
@@ -333,8 +433,17 @@ function flagValue(args, long, short) {
 }
 
 // What `gh <args>` does about a pull request: undefined for nothing, or
-// { how: 'pr' | 'api' | 'maybe', repository, base, head, headKnown }
+// { how: 'pr' | 'api', repository, base, head, headKnown }.
+// Only `pr create`, `pr new` and `api` are read. Any other word after gh makes no pull request as
+// far as the hook can tell: a command of gh, a help topic, or an alias or an extension. A list of the
+// commands of gh would run every job before each new command of a newer gh (2.46 has `cs` and
+// `mintty`, a later one `agent-task`), and an alias may stand for any words, so its name tells
+// nothing. The developer sets no alias of gh. README.md tells that the hook does not see a pull
+// request made through one
 function readGh(args) {
+    // The help of a command runs nothing
+    const flags = args.slice(0, args.includes('--') ? args.indexOf('--') : args.length);
+    if (flags.includes('--help') || flags.includes('-h')) return undefined;
     let i = 0;
     // The global flags before the command
     while (i < args.length && args[i].startsWith('-')) i += args[i] === '-R' || args[i] === '--repo' ? 2 : 1;
@@ -355,7 +464,7 @@ function readGh(args) {
         };
     }
     if (sub === 'api') return readApi(rest, globalRepository);
-    return GH_COMMANDS.has(sub) ? undefined : { how: 'maybe' };
+    return undefined;
 }
 
 // The flags of gh api that take a value
@@ -414,9 +523,10 @@ function readApi(args, globalRepository) {
     };
 }
 
-// What a part of a command does about a pull request: undefined for nothing, or what `readGh` gives,
-// with the variables set before the command
-function readPart({ runs, text }, command) {
+// What a part of a command does about a pull request: undefined for nothing, `{ how: 'maybe' }`, or
+// what `readGh` gives, with the variables set before the command. `mayRun` is what `opaqueReader`
+// gives
+function readPart({ runs, text, at }, mayRun) {
     if (!runs.trim()) return undefined;
     const { env, words } = commandWords(shellWords(text));
     const name = programName(words[0]);
@@ -425,12 +535,11 @@ function readPart({ runs, text }, command) {
         return read && { ...read, env };
     }
     if (OPAQUE.has(name) || words[0]?.startsWith('$')) {
-        if (PR_WORDS.test(command) || (name === 'xargs' && words.some(w => programName(w) === 'gh'))) return { how: 'maybe', env };
+        if (mayRun(at) || (name === 'xargs' && words.some(w => programName(w) === 'gh'))) return { how: 'maybe', env };
     }
     // gh after words that this hook does not know
-    const at = words.findIndex((w, k) => k > 0 && programName(w) === 'gh');
-    const later = at > 0 ? readGh(words.slice(at + 1)) : undefined;
-    return later && later.how !== 'maybe' ? { how: 'maybe', env } : undefined;
+    const k = words.findIndex((w, j) => j > 0 && programName(w) === 'gh');
+    return k > 0 && readGh(words.slice(k + 1)) ? { how: 'maybe', env } : undefined;
 }
 
 // The folder where a command runs: the folder of the session, moved by each `cd` or `pushd` before
@@ -451,12 +560,42 @@ function folderOf(parts, cwd) {
     return folder;
 }
 
-// Whether a part before the pull request pushes with git
-function pushesFirst(parts) {
+// Whether a part before the pull request pushes `branch` to origin with `git push`. A push that may
+// not, or that cannot be read, does not count: `git -C x push`, `git stash push`, a dry run, the
+// tags, a delete, another remote, or another branch
+function pushesFirst(parts, branch) {
     return parts.some(part => {
         if (!part.runs.trim()) return false;
         const { words } = commandWords(shellWords(part.text));
-        return programName(words[0]) === 'git' && words.includes('push');
+        return programName(words[0]) === 'git' && words[1] === 'push' && pushesBranch(words.slice(2), branch);
+    });
+}
+
+// The options of git push that take a value
+const PUSH_VALUE_FLAGS = ['--repo', '-o', '--push-option', '--receive-pack', '--exec'];
+
+function pushesBranch(args, branch) {
+    const names = [];
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === '--') {
+            names.push(...args.slice(i + 1));
+            break;
+        }
+        // --dry-run, --delete, --tags, and -n or -d among short flags
+        if (/^--(?:dry-run|delete|tags)$/.test(a) || /^-[A-Za-z]*[nd]/.test(a)) return false;
+        if (PUSH_VALUE_FLAGS.includes(a)) i++;
+        else if (!a.startsWith('-')) names.push(a);
+    }
+    const [remote, ...specs] = names;
+    if (remote !== undefined && remote !== 'origin') return false;
+    // No refspec pushes the branch checked out
+    if (specs.length === 0) return true;
+    const local = ref => ref.replace(/^refs\/heads\//, '');
+    return specs.some(spec => {
+        const [from, to = from] = spec.replace(/^\+/, '').split(':');
+        const source = local(from);
+        return (source === 'HEAD' || source === branch) && (local(to) === branch || (to === from && source === 'HEAD'));
     });
 }
 
@@ -502,10 +641,21 @@ const running = lf(readFileSync(fileURLToPath(import.meta.url), 'utf8'));
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const command = input.tool_input?.command ?? '';
-const parts = commandParts(command);
-const made = parts.findIndex(part => readPart(part, command) !== undefined);
-if (made < 0) process.exit(0);
-const pr = readPart(parts[made], command);
+const line = readLine(command);
+const parts = commandParts(command, line);
+const mayRun = opaqueReader(line);
+let made;
+let pr;
+if (CONTROL.test(command) && PR_WORDS.test(command.replace(new RegExp(CONTROL.source, 'g'), ''))) {
+    // A letter that no command needs, in the words of a pull request: what the shell makes of it
+    // is not read
+    made = 0;
+    pr = { how: 'maybe', env: {} };
+} else {
+    made = parts.findIndex(part => readPart(part, mayRun) !== undefined);
+    if (made < 0) process.exit(0);
+    pr = readPart(parts[made], mayRun);
+}
 
 // Unref: a check that leaves nothing to run ends the process, and the exit code says so
 setTimeout(() => {
@@ -555,13 +705,15 @@ if (!pr.headKnown && pr.how === 'api') {
 if (pr.head !== undefined && pr.head.split(':').pop() !== branch) {
     answer('deny', `PRのhead（${pr.head}）が、このチェックアウトのブランチ（${branch}）と違います。検証するのは、このチェックアウトのコミットです。${pr.head}のチェックアウトで、PRを作り直してください。`);
 }
-if (!pushesFirst(parts.slice(0, made))) {
+if (!pushesFirst(parts.slice(0, made), branch)) {
     try {
         execFileSync('git', ['fetch', '-q', 'origin', branch], { cwd: root, stdio: 'ignore' });
     } catch {
         // Offline, or not pushed: the last fetched state is used
     }
-    const pushed = commit(root, '@{u}') ?? commit(root, `refs/remotes/origin/${branch}`);
+    // The branch of the same name on origin is what gh takes for the head. The upstream may be
+    // another one: a branch made from origin/main keeps it as its upstream
+    const pushed = commit(root, `refs/remotes/origin/${branch}`) ?? commit(root, '@{u}');
     if (pushed !== commit(root, 'HEAD')) {
         answer('deny', `このブランチ（${branch}）のHEADが、pushされていません。PRに入るのはpushしたコミットで、検証するのは手元のHEADなので、食い違います。pushしてから（またはPRを作るコマンドの前にgit pushを付けて）、PRを作り直してください。`);
     }
