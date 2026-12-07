@@ -1,58 +1,48 @@
 name: CI
 
+# Only the files under docs/ start no run. A Markdown file elsewhere can be the data of a test, and
+# the README of a crate is its doctest. The hook before a pull request leaves out the same folders
+# (NO_JOB in scripts/checks.mjs).
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "**.md"]
+    paths-ignore: ["docs/**"]
   pull_request:
-    paths-ignore: ["docs/**", "**.md"]
+    paths-ignore: ["docs/**"]
 
 permissions:
   contents: read
 
+# Each job sets up its tools, and then runs its checks with scripts/checks.mjs. The checks are
+# written there only: the hook before a pull request runs the same list on a developer's machine.
 jobs:
   rust:
     name: fmt, clippy, test, package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      # Clippy warnings do not fail this step. Only the lints set to "deny" or "forbid" in
-      # [workspace.lints] of Cargo.toml do.
-      - run: cargo clippy --workspace --all-targets --locked
-      - run: cargo test --workspace --locked
-      # The derive of facet is only built with its feature
-      - run: cargo clippy -p flatmarkdown-ast --features facet --all-targets --locked
-      # Builds each crate from its packaged files, as crates.io would. The tests above cannot
-      # show a file that is missing from the package.
-      # flatmarkdown-ast2html-wasm does not go to crates.io. The `npm` job below builds it.
-      - run: cargo package --workspace --exclude flatmarkdown-ast2html-wasm --locked
-      # Runs the tests once more, in a build that counts the lines, and fails below the floor of
-      # the lines. The `cov` alias in .cargo/config.toml holds the crates and the floor. Last in
-      # the job, so that its failure does not hide the steps above. cargo-llvm-cov fails below
-      # the floor without saying why, so the step says it.
+      # For the coverage, the last step of the job
       - run: rustup component add llvm-tools-preview
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov@0.9.4
-      - run: |
-          cargo cov --summary-only --locked || {
-            echo "::error::cargo cov failed: a test failed, or the tests cover fewer lines than the floor (--fail-under-lines in .cargo/config.toml)"
-            exit 1
-          }
+      - run: node scripts/checks.mjs run rust
 
   npm:
     name: build and test the npm package
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: flatmarkdown-ast2html-wasm
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -60,19 +50,28 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-pack@0.15.1
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      # The package has no dependencies, so there is nothing to install.
-      - run: npm run build
-      - run: npm test
+      - run: node scripts/checks.mjs run npm
 
   msrv:
     name: build with the oldest supported Rust
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # Keep this version the same as `rust-version` in Cargo.toml.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Keep this version the same as `rust-version` in Cargo.toml. scripts/verification.test.mjs
+      # compares the two.
       - uses: dtolnay/rust-toolchain@1.88
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --workspace --all-targets --locked
+      - run: node scripts/checks.mjs run msrv
+
+  guard:
+    name: guard the checks and the hook
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node scripts/checks.mjs run guard
