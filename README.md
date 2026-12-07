@@ -125,31 +125,41 @@ cargo cov --html     # target/llvm-cov/html/index.html, line by line
 
 `cargo cov` measures `flatmarkdown`, `flatmarkdown-ast`, and `flatmarkdown-ast2html`, and fails when less than 90% of the lines are covered.
 The lines are counted over the three crates together, because the tests of one crate run the code of another.
-The CI runs it too, after `cargo test`.
+The CI runs it too, at the end of the `fmt, clippy, test, package` job.
 A line no test reaches is either removed, or given a test of the behaviour that needs it.
 `flatmarkdown-ast2html-wasm` is not measured: its code runs only in wasm, and the tests of the npm package run it.
 The `cov` alias in `.cargo/config.toml` holds the crates, the floor, and the reasons.
 
 Before a pull request, run the mutation test. The CI does not run it.
 Each mutant builds the workspace again and runs all its tests, which take about 7 seconds with the property tests; a mutant that fails a test early takes less.
-The workspace has about 530 mutants, which took about 55 minutes in all (2026-12-08). Run them in parts on Linux, one part after another, such as in 32 shards of about 17 mutants, each in about two minutes:
+The workspace has about 530 mutants, which took about 55 minutes in all (2026-12-08). Run them on Linux in 32 shards of about 17 mutants, one shard after another, each in about two minutes.
+Each shard writes to a folder of its own, so that the results of all shards stay:
 
 ```sh
 cargo mutants --list | wc -l       # how many mutants
 
-# One of 32 shards; run 0/32 to 31/32. Each shard replaces mutants.out/.
-systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=continue \
-  cargo mutants --shard 0/32
+# All mutants, one shard after another. Do not run the shards at the same time.
+rm -rf mutants.out/shards
+for k in $(seq 0 31); do
+  mkdir -p "mutants.out/shards/$k"
+  systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=continue \
+    cargo mutants --shard "$k/32" -o "mutants.out/shards/$k"
+done
+cat mutants.out/shards/*/mutants.out/missed.txt     # the mutants no test caught
+cat mutants.out/shards/*/mutants.out/timeout.txt    # the mutants that timed out
 
 # The mutants of one file
 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=continue \
   cargo mutants -f flatmarkdown/src/page.rs
 
-# Only the changed code
-git diff main...HEAD > /tmp/pr.diff
+# Only the code changed since origin/main
+git fetch origin
+git diff origin/main...HEAD > /tmp/pr.diff
 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=continue \
   cargo mutants --in-diff /tmp/pr.diff
 ```
+
+To run a single shard, run the two lines in the loop with its number in place of `$k`. cargo-mutants needs the folder of `-o` to be there already.
 
 `systemd-run` caps the memory of cargo and the tests at 4 GB.
 The timeout of cargo-mutants does not guard the memory: a mutant that stops a loop from moving on can fill all the memory of the machine in seconds.
@@ -157,9 +167,10 @@ A mutant of `read_footnote_label` once made a test grow to 14 GB in 13 seconds.
 Under the cap, only that test is killed, and the mutant counts as caught.
 macOS and Windows have no such cap; there, run few mutants at a time and watch the memory of the tests.
 
-The result is in `mutants.out/`, which git ignores; `mutants.out/missed.txt` lists the mutants no test caught.
+git ignores `mutants.out/`. A run of one file or of the changed code writes its result there, and `mutants.out/missed.txt` lists the mutants no test caught. Such a run first moves the last `mutants.out/`, with the results of the shards in it, to `mutants.out.old/`.
 A missed mutant is either removed with its code, or caught by a new or a stronger test.
-`.cargo/mutants.toml` holds the settings: every mutant runs the tests of the whole workspace, the timeout is twice the time of the tests, and `flatmarkdown-ast2html-wasm` is skipped, as `cargo cov` skips it.
+`.cargo/mutants.toml` holds the settings: every mutant runs the tests of the whole workspace, and `flatmarkdown-ast2html-wasm` is skipped, as `cargo cov` skips it.
+cargo-mutants stops a mutant's tests after 20 seconds, its least timeout; the tests take about 7 seconds.
 
 ## Release
 
