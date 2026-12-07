@@ -14,3 +14,16 @@ fn page_items_with_metadata() {
     assert_eq!(items[1]["level"], 1);
     assert_eq!(items[1]["body"], "Plain paragraph");
 }
+
+// CRだけの改行も、LFと同じく行を分ける。メタデータ行は前の項目の本文に入らず、次のブロックに付く。Markdownのパーサーが、CRだけでも行を分けるためである。
+#[test]
+fn a_lone_carriage_return_ends_a_line_of_a_page() {
+    let page = parse_page("<!-- @ -->\na\rb\r\r<!-- @@ x=\"1\" -->\rnext\r");
+    let bodies: Vec<&str> = page.items.iter().map(|item| item.body.as_str()).collect();
+    assert_eq!(bodies, ["a\nb", "next"]);
+    assert_eq!(page.items[1].level, 2);
+    assert_eq!(
+        page.items[1].properties.get("x").map(String::as_str),
+        Some("1")
+    );
+}
