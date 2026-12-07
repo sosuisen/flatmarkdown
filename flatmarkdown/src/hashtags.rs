@@ -280,7 +280,7 @@ mod tests {
 
     // 決まった9種類の文字でできた6文字までのどの文字列も、ハッシュタグに分けるとpanicせず、分けた部分をつなぐと元に戻る。すべての文字列を試す。
     #[test]
-    fn hashtag_scanner_takes_every_short_text_of_its_characters() {
+    fn hashtag_scanner_splits_every_short_text_of_its_characters_into_parts_that_join_back() {
         for text in all_strings(HASHTAG_CHARS, 6) {
             split_keeps_the_text(&text);
         }
@@ -288,7 +288,7 @@ mod tests {
 
     // 決まった9種類の文字でできた、より長い文字列も、ハッシュタグに分けるとpanicせず、分けた部分をつなぐと元に戻る。
     #[test]
-    fn hashtag_scanner_takes_longer_texts_of_its_characters() {
+    fn hashtag_scanner_splits_longer_texts_of_its_characters_into_parts_that_join_back() {
         bolero::check!()
             .with_generator(bolero::produce::<Vec<u8>>().with().len(7usize..=24))
             .for_each(|indices| split_keeps_the_text(&string_of(HASHTAG_CHARS, indices)));
