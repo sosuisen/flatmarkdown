@@ -26,6 +26,8 @@ repository = "https://github.com/sosuisen/flatmarkdown"
 # flatmarkdown-ast2html-wasm names the version of flatmarkdown-ast2html in its own Cargo.toml.
 [workspace.dependencies]
 flatmarkdown-ast = { version = "=0.11.1", path = "flatmarkdown-ast" }
+# The property tests and fuzz targets of all crates use this one version (#58, #59, #60).
+bolero = "0.13.7"
 
 # Clippy warnings stay warnings, so that a new lint of a new toolchain does not stop the build.
 # Only the lints below are errors: each one marks code that must not reach a release.
@@ -52,3 +54,11 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# The profile of `cargo bolero test`, which fuzzes the property tests. cargo-bolero builds with
+# it by default, and asks for `codegen-units = 1`: without it there are known compilation bugs.
+[profile.fuzz]
+inherits = "dev"
+opt-level = 3
+incremental = false
+codegen-units = 1

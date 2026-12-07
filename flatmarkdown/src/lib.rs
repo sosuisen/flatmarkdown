@@ -25,6 +25,33 @@ mod test_support {
     pub(crate) fn page(input: &str) -> Value {
         serde_json::from_str(&parse_page(input).to_json()).unwrap()
     }
+
+    /// Every string of `alphabet` with at most `max_len` characters, the empty one included.
+    /// For the scanners that read `chars[i + 1]` by hand: a short line of the few characters
+    /// they look at reaches each of their branches, so all of those lines can be tried.
+    pub(crate) fn all_strings(alphabet: &[char], max_len: usize) -> impl Iterator<Item = String> {
+        (0..=max_len).flat_map(move |len| {
+            let count = alphabet.len().pow(len as u32);
+            (0..count).map(move |mut number| {
+                (0..len)
+                    .map(|_| {
+                        let c = alphabet[number % alphabet.len()];
+                        number /= alphabet.len();
+                        c
+                    })
+                    .collect()
+            })
+        })
+    }
+
+    /// A string of `alphabet` that bolero made from `indices`: for lines longer than
+    /// [`all_strings`] can try.
+    pub(crate) fn string_of(alphabet: &[char], indices: &[u8]) -> String {
+        indices
+            .iter()
+            .map(|&i| alphabet[usize::from(i) % alphabet.len()])
+            .collect()
+    }
 }
 
 // Run the code examples in the README as doctests, so that they keep working

@@ -2,7 +2,7 @@
 
 use crate::ast::options;
 use crate::body::{BodyOptions, parse_body_with};
-use comrak::nodes::NodeValue;
+use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
 use flatmarkdown_ast::{Item, Page};
 
@@ -122,6 +122,41 @@ fn parse_metadata_line(line: &str) -> Option<ItemMetadata> {
     })
 }
 
+/// The lines of `text`, split where the Markdown parser splits them: at `\n`, at `\r\n`, and at
+/// a `\r` alone. A line break at the end makes no empty line after it, as with `str::lines`.
+///
+/// Why not `str::lines`: it does not split at a `\r` alone. Its line numbers would then differ
+/// from the line numbers of the nodes, and a metadata line would go into the item before it.
+///
+/// Front matter is the one place where the parser ends a line at LF only. The lines of a page
+/// with front matter are split by [`page_lines`].
+pub(crate) fn source_lines(text: &str) -> Vec<&str> {
+    lines_with_breaks(text)
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect()
+}
+
+/// The lines of `text` as [`source_lines`] splits it, each with the line break after it: `\n`,
+/// `\r\n`, `\r`, or nothing for a last line without one. Joined again, they are `text`.
+pub(crate) fn lines_with_breaks(text: &str) -> Vec<(&str, &str)> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while let Some(end) = rest.find(['\n', '\r']) {
+        let break_len = if rest[end..].starts_with("\r\n") {
+            2
+        } else {
+            1
+        };
+        lines.push((&rest[..end], &rest[end..end + break_len]));
+        rest = &rest[end + break_len..];
+    }
+    if !rest.is_empty() {
+        lines.push((rest, ""));
+    }
+    lines
+}
+
 /// Returns `true` if the line is empty or contains only whitespace.
 fn is_blank(line: &str) -> bool {
     line.chars().all(char::is_whitespace)
@@ -201,12 +236,37 @@ pub fn parse_page_with(input: &str, opts: &BodyOptions) -> Page {
     }
 }
 
+/// The lines of the page `input`, numbered as the nodes of `root`, its document, are. After
+/// front matter, they are [`source_lines`]. The parser counts the lines of front matter by LF
+/// only, so a CR alone does not end a line there.
+fn page_lines<'s>(input: &'s str, root: &AstNode<'_>) -> Vec<&'s str> {
+    let front_matter_len = root
+        .first_child()
+        .and_then(|node| match &node.data.borrow().value {
+            NodeValue::FrontMatter(text) => Some(text.len()),
+            _ => None,
+        });
+    let Some(front_matter_len) = front_matter_len else {
+        return source_lines(input);
+    };
+    // The parser leaves a BOM before front matter out of it
+    let bom_len = if input.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let (front_matter, rest) = input.split_at(bom_len + front_matter_len);
+    let mut lines: Vec<&str> = front_matter.split_terminator('\n').collect();
+    lines.extend(source_lines(rest));
+    lines
+}
+
 /// Splits a page into its front matter and the texts of its items. [`parse_page_with`] and
 /// the functions that count the blocks of a body both split with it, so that they agree.
 pub(crate) fn split_page(input: &str) -> (Option<String>, Vec<ItemText>) {
-    let lines: Vec<&str> = input.lines().collect();
     let arena = Arena::new();
     let root = parse_document(&arena, input, &options(true));
+    let lines = page_lines(input, root);
 
     let mut front_matter: Option<String> = None;
     let mut items: Vec<ItemText> = Vec::new();
@@ -288,6 +348,9 @@ pub(crate) fn split_page(input: &str) -> (Option<String>, Vec<ItemText>) {
 pub fn parse_page(input: &str) -> Page {
     parse_page_with(input, &BodyOptions::default())
 }
+
+#[cfg(test)]
+mod metadata_scanner_tests;
 
 #[cfg(test)]
 mod tests {

@@ -51,6 +51,25 @@ fn an_opening_line_anywhere_in_the_body_is_found() {
     )));
 }
 
+// CRだけの改行も、行を分ける。CRだけで行を分けた本文も、閉じていれば閉じている。性質テストが見つけた入力である（#59）。
+#[test]
+fn a_lone_carriage_return_ends_a_line_of_a_body() {
+    assert!(!has_unclosed_block("a\rb"));
+    assert!(!has_unclosed_block(&format!("{FENCE}\ra\r{FENCE}")));
+    assert!(has_unclosed_block(&format!("{FENCE}\ra")));
+    assert_eq!(
+        close_blocks(&format!("{FENCE}rust\ra")),
+        format!("{FENCE}rust\ra\n{FENCE}")
+    );
+    assert_eq!(
+        split_body(&format!("{FENCE}rust\rab\r{FENCE}"), 9),
+        (
+            format!("{FENCE}rust\ra\n{FENCE}"),
+            format!("{FENCE}rust\nb\r{FENCE}")
+        )
+    );
+}
+
 // 閉じたブロック、終了記号だけの本文、終了記号のない入れ物の中のブロック、空行で終わるHTMLのブロックは、閉じていないとしない。
 #[test]
 fn a_closed_block_and_a_lone_closing_line_are_not_unclosed() {
