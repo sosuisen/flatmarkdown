@@ -58,11 +58,46 @@ When the AST changes, change the specification first, and then the types and the
 GitHub Actions runs the same commands on every pull request and on `main`.
 It also runs `cargo package`, to build each published crate from its packaged files.
 A third job builds the npm package and runs its tests. See the [README of flatmarkdown-ast2html-wasm](flatmarkdown-ast2html-wasm/README.md) to do the same on your machine.
-A change of only Markdown files or `docs/` does not start it.
+A change of only `docs/` does not start it. A change of a Markdown file elsewhere does: `SPEC.md` and `example.md` can be the data of a test, and the README of a crate is its doctest.
+The commands of the CI are written in one place, `scripts/checks.mjs`; see "Checks before a pull request" below.
 
 The crates need Rust 1.88 or later. This is `rust-version` in the top `Cargo.toml`.
 The CI also builds the workspace with Rust 1.88, so that the declared version stays true.
-When you raise `rust-version`, change the version of the `msrv` job in `.github/workflows/ci.yml` too.
+When you raise `rust-version`, change the version of the `msrv` job in `.github/workflows/ci.yml` too. The `msrv` job of `scripts/checks.mjs` reads the version from `Cargo.toml`, and the `guard` job fails while the two differ.
+
+### Checks before a pull request
+
+`scripts/checks.mjs` holds the checks of each job of the CI, in one place.
+Each job of `.github/workflows/ci.yml` sets up its tools and then runs `node scripts/checks.mjs run <job>`.
+Run the same on your machine:
+
+```sh
+node scripts/checks.mjs run rust     # fmt, clippy, test, clippy with facet, package, coverage
+node scripts/checks.mjs run npm      # builds the npm package and runs its tests
+node scripts/checks.mjs run msrv     # cargo +1.88 check
+node scripts/checks.mjs run guard    # the tests of the checks and of the hook (node --test)
+node scripts/checks.mjs jobs <file>...  # the jobs that a change of the files picks
+```
+
+A step needs these, besides Rust with rustfmt and clippy and Node.js:
+
+- `rust`: cargo-llvm-cov and `llvm-tools-preview` (see "Coverage and mutation testing")
+- `npm`: wasm-pack and the target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`)
+- `msrv`: the toolchain of `rust-version` (`rustup toolchain install 1.88`)
+
+A step whose program is not there fails, and says what is missing and how to set it up. No step is skipped, and no step installs anything.
+
+Claude Code runs the hook `.claude/hooks/verify-before-pr.mjs` (set in `.claude/settings.json`) before it makes a pull request with `gh pr create` or with a POST to `.../pulls` through `gh api`.
+The hook runs the jobs that the commits of the branch pick, and stops the pull request when a step fails:
+
+- A change of only `docs/` picks no job. A change of only `scripts/` and `.claude/` picks `guard`. Any other change, and a change of `scripts/checks.mjs` or `.github/workflows/ci.yml`, picks every job.
+- The working tree must be committed: the checks run on the commits of the pull request.
+- The output of the steps goes to a log in `.git/flatmarkdown-verify/`; `node scripts/checks.mjs log` prints its path. A job that passed on a commit is not run again for it.
+- The newer of `main` and the branch is used for the files of the checks (`.claude/hooks/`, `.claude/settings.json`, `scripts/`). When `main` changed them after the branch left it, the hook stops until the branch takes `main` in.
+
+The `rust` job took about 100 seconds from a cold build on a Linux PC, and `guard` about 5 seconds (2026-12-08). The hook may run for 30 minutes, for slower machines and the first build of the coverage.
+
+`scripts/verification.test.mjs` guards the checks: the floor of the coverage, the crates it measures, the checks of each job and their order, the folders that pick no job, and that the CI and the hook use the same list. A change that lowers them fails there, and needs the consent of the developer.
 
 Clippy warnings do not fail the build.
 Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsafe_code`, `unused_must_use`, `dbg_macro`, `todo`, and `unimplemented`.
