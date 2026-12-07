@@ -6,6 +6,10 @@
 //!
 //! Most random strings have none of the lines that open or close a block, so each property
 //! runs on bodies made of such lines too: [`Body`] below.
+//!
+//! In the one second of `cargo test`, the tests on any text make almost only bodies that end
+//! inside no block, so they find little there. They are kept for the longer runs and for
+//! `cargo bolero test`: its fuzzing, guided by coverage, finds the lines that open blocks.
 
 use bolero::{TypeGenerator, check};
 use flatmarkdown::{close_blocks, has_unclosed_block, split_body};
@@ -59,22 +63,22 @@ const ALERTS: &[&str] = &["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"];
 
 /// An item body made of lines that open and close blocks, in any order. A line that opens a
 /// block after another one nests it, such as an alert in a quote of four marks, or a code
-/// block in an alert.
+/// block in an alert. Each line ends with its own line break, so they may be mixed.
 #[derive(Debug, TypeGenerator)]
 struct Body {
     #[generator(bolero::produce::<Vec<Line>>().with().len(0usize..10))]
     lines: Vec<Line>,
-    crlf: bool,
     line_break_at_end: bool,
 }
 
 impl Body {
     fn text(&self) -> String {
-        let line_break = if self.crlf { "\r\n" } else { "\n" };
-        let lines: Vec<String> = self.lines.iter().map(Line::text).collect();
-        let mut text = lines.join(line_break);
-        if self.line_break_at_end {
-            text.push_str(line_break);
+        let mut text = String::new();
+        for (i, line) in self.lines.iter().enumerate() {
+            text.push_str(&line.text());
+            if i + 1 < self.lines.len() || self.line_break_at_end {
+                text.push_str(line.line_break.text());
+            }
         }
         text
     }
@@ -87,6 +91,25 @@ struct Line {
     indent: usize,
     container: Container,
     kind: Kind,
+    line_break: LineBreak,
+}
+
+/// The line breaks that the parser of Markdown ends a line at.
+#[derive(Debug, TypeGenerator)]
+enum LineBreak {
+    Lf,
+    CrLf,
+    Cr,
+}
+
+impl LineBreak {
+    fn text(&self) -> &'static str {
+        match self {
+            LineBreak::Lf => "\n",
+            LineBreak::CrLf => "\r\n",
+            LineBreak::Cr => "\r",
+        }
+    }
 }
 
 impl Line {
