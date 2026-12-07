@@ -440,6 +440,17 @@ test('the hook runs before every way of writing gh that makes a pull request', (
         'gh api repos/o/r/pulls --field head=feature',
         'gh api repos/o/r/pulls --raw-field=head=feature',
         'gh -R o/r api repos/o/r/pulls -f head=feature',
+        // Found while looking for more ways through
+        'cat <(gh pr create --fill)',
+        '& "C:\\Program Files\\GitHub CLI\\gh.exe" pr create --fill',
+        'sudo -- gh pr create --fill',
+        'exec -a name gh pr create --fill',
+        'TIMEFORMAT=%R time gh pr create --fill',
+        'nohup gh pr create --fill &',
+        'gh pr create --fill\n\n',
+        'gh p\\r cr"ea"te --fill',
+        "gh pr create --title 'it''s' --fill",
+        'gh api repos/o/r/pulls -X POST -F head=feature -F base=main',
     ];
     for (const command of makes) assert.equal(answered(repo, command), true, command);
 });
@@ -461,6 +472,14 @@ test('the hook runs when gh may make a pull request in a form it cannot read thr
         'gh my-alias --fill',
         'gh prc',
         'sudo -E -u me env A=1 nice gh pr create --fill',
+        // Found while looking for more ways through
+        'find . -maxdepth 0 -exec gh pr create --fill \\;',
+        'env -S "gh pr create --fill"',
+        'cmd /c gh pr create --fill',
+        'watch -n 5 gh pr create --fill',
+        'xargs -I{} gh pr create --head {} < heads.txt',
+        "$'gh' pr create --fill",
+        'ssh build-host gh pr create --fill',
     ];
     for (const command of maybe) assert.equal(answered(repo, command), true, command);
 });
