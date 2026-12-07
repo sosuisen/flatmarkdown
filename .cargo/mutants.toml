@@ -15,5 +15,9 @@ exclude_globs = ["flatmarkdown-ast2html-wasm/**"]
 test_workspace = true
 
 # A mutant that loops forever runs until the test timeout. By default the timeout is five times
-# the test time of the unmutated tree. Twice that time is still far above what the tests need.
+# the test time of the unmutated tree, and never less than 20 seconds. Today it is 20 seconds:
+# the unmutated tree runs the tests of the mutated package only (about 5 seconds for shard 0 on
+# 2026-12-08), and a mutant runs the tests of the whole workspace (about 7 seconds). This setting
+# makes it twice the time instead of five times; it takes effect once the tests take more than
+# 10 seconds.
 timeout_multiplier = 2.0
