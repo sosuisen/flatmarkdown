@@ -219,11 +219,16 @@ test('a step names the programs it needs, and fails, never skips, when one is no
 });
 
 // MSRVのRustは、rustupのツールチェーンの一覧で確かめる。入っていなければ、rustupに入れさせずに、ないと言う。
-test('the rust of the msrv is looked for among the toolchains, and never installed by a step', () => {
+test('the rust of the msrv is looked for among the toolchains, and never installed by a step', async () => {
     assert.equal(TOOLS[`rust-${MSRV}`].probe, 'rustup toolchain list');
     assert.ok(TOOLS[`rust-${MSRV}`].found(`stable-x86_64-unknown-linux-gnu (default)\n${MSRV}-x86_64-unknown-linux-gnu\n`));
     assert.ok(!TOOLS[`rust-${MSRV}`].found(`stable-x86_64-unknown-linux-gnu (default)\n${MSRV}.0-x86_64-unknown-linux-gnu\n1.100.0-x86_64-pc-windows-msvc\n`));
-    for (const step of Object.values(JOBS).flatMap(job => job.steps)) assert.equal(step.env?.RUSTUP_AUTO_INSTALL ?? '0', '0', step.run);
+    // rustup installs a toolchain that `cargo +<version>` names, unless this says no
+    for (const step of Object.values(JOBS).flatMap(job => job.steps)) assert.equal(step.env, undefined, step.run);
+    const result = await withJob('test-env', { dir: '.', steps: [{ does: 'test', run: `node -e "process.exit(process.env.RUSTUP_AUTO_INSTALL === '0' ? 0 : 1)"` }] }, () =>
+        runJob('test-env', quiet),
+    );
+    assert.equal(result.failed, undefined);
 });
 
 // 段に書けるのは、段を回す側が読む値だけである。読まれない印の付いた段は、印が効かないまま回る。
