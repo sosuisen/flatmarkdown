@@ -1,0 +1,340 @@
+// Guards the settings of the checks. A change that lowers the coverage floor, measures less, takes
+// a check out of the CI or of the hook, or leaves more files out of the jobs fails here. Such a
+// change needs the consent of the developer, and then a change of the values below too, so that
+// it shows in the diff of this file.
+// The idea and some tests come from scripts/verification.test.mjs of peta-journal.
+//
+// Run with `node --test "scripts/*.test.mjs"`. The `guard` job of scripts/checks.mjs runs it.
+
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { JOBS, KINDS, MSRV, NO_JOB, ROOT, TOOLS, errorLines, jobsFor, logFileFor, reportOf, runJob } from './checks.mjs';
+import { tempFolder } from './temp-folder.mjs';
+
+const read = path => readFileSync(join(ROOT, path), 'utf8');
+
+const FLOOR = 90;
+
+// The crates that `cargo cov` measures. flatmarkdown-ast2html-wasm is left out (PR #84, #67)
+const MEASURED = ['flatmarkdown', 'flatmarkdown-ast', 'flatmarkdown-ast2html'];
+const NOT_MEASURED = ['flatmarkdown-ast2html-wasm'];
+
+// The checks of each job, in the order of the CI before the list of checks (PR #84). A check taken
+// out, or put in another order, fails here
+const STEPS = {
+    guard: ['node --test "scripts/*.test.mjs"'],
+    rust: [
+        'cargo fmt --all --check',
+        'cargo clippy --workspace --all-targets --locked',
+        'cargo test --workspace --locked',
+        'cargo clippy -p flatmarkdown-ast --features facet --all-targets --locked',
+        'cargo package --workspace --exclude flatmarkdown-ast2html-wasm --locked',
+        'cargo cov --summary-only --locked',
+    ],
+    npm: ['npm run build', 'npm test'],
+    msrv: [`cargo +${MSRV} check --workspace --all-targets --locked`],
+};
+
+// The programs and the parts of Rust that a step needs, besides node. Without one, the step fails
+// with its name, on every machine: no step is skipped (#63)
+const NEEDED = {
+    'cargo cov --summary-only --locked': ['cargo-llvm-cov', 'llvm-tools'],
+    'npm run build': ['npm', 'wasm-pack', 'wasm32'],
+    [`cargo +${MSRV} check --workspace --all-targets --locked`]: [`rust-${MSRV}`],
+};
+
+// The only folders whose files pick no job (the developer is asked in #63). A Markdown file
+// elsewhere picks the jobs as any file does
+const LEFT_OUT = ['docs/'];
+
+// How long the hook may run, in seconds: all the jobs from a cold build, with room (#63)
+const HOOK_TIMEOUT = 1800;
+
+// The jobs of ci.yml, each the text of its block, by its id
+function ciJobs() {
+    const ci = read('.github/workflows/ci.yml');
+    const blocks = ci.split('\njobs:\n')[1].split(/\n(?= {2}[\w-]+:\n)/);
+    return Object.fromEntries(blocks.map(block => [block.match(/^ {2}([\w-]+):/)[1], block]));
+}
+
+// The strings of the `cov` alias in .cargo/config.toml, unescaped
+function covAlias() {
+    const block = read('.cargo/config.toml').match(/^cov = \[([\s\S]*?)^\]/m);
+    assert.ok(block, 'no cov alias');
+    return [...block[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1].replace(/\\(.)/g, '$1'));
+}
+
+// The package names of the members of the workspace
+function members() {
+    const list = read('Cargo.toml').match(/^members = \[([\s\S]*?)^\]/m);
+    return [...list[1].matchAll(/^\s*"([^"]+)"/gm)].map(m => read(`${m[1]}/Cargo.toml`).match(/^name = "([^"]+)"/m)[1]);
+}
+
+const quiet = { log: () => {} };
+
+// A job of the test, run and then taken out of the list
+async function withJob(name, job, body) {
+    JOBS[name] = job;
+    try {
+        return await body();
+    } finally {
+        delete JOBS[name];
+    }
+}
+
+// 各ジョブは、PR #84までのCIと同じ検査を、同じ順で回す。検査を外したり、順を変えたりすると、ここで落ちる。
+test('each job runs the checks of the CI before, in the same order', () => {
+    assert.deepEqual(Object.keys(JOBS), Object.keys(STEPS));
+    for (const [name, runs] of Object.entries(STEPS)) {
+        assert.deepEqual(
+            JOBS[name].steps.map(s => s.run),
+            runs,
+            name,
+        );
+    }
+    assert.equal(JOBS.npm.dir, 'flatmarkdown-ast2html-wasm');
+});
+
+// CIは、検証の一覧のジョブを、1つのCIのジョブにつき1つ、`node scripts/checks.mjs run <job>`で回す。一覧にないジョブは回さない。
+test('the CI runs every job of the list, each in a job of its own', () => {
+    const jobs = ciJobs();
+    assert.deepEqual(Object.keys(jobs).sort(), Object.keys(JOBS).sort());
+    for (const [id, block] of Object.entries(jobs)) {
+        const named = [...block.matchAll(/node scripts\/checks\.mjs run ([\w-]+)/g)].map(m => m[1]);
+        assert.deepEqual(named, [id], id);
+    }
+});
+
+// 検査のコマンドは、checks.mjsの1か所にだけ書く。CIの`run`は、道具を入れるものと、checks.mjsを呼ぶものだけである。
+test('the CI writes no check of its own: it sets up the tools and calls the list of checks', () => {
+    const runs = [...read('.github/workflows/ci.yml').matchAll(/^\s*(?:- )?run: (.*)$/gm)].map(m => m[1]);
+    const allowed = /^(node scripts\/checks\.mjs run [\w-]+|rustup component add [\w -]+)$/;
+    assert.deepEqual(
+        runs.filter(r => !allowed.test(r)),
+        [],
+    );
+});
+
+// CIの各ジョブは、checks.mjsを回す前に、段が要る道具を入れる。
+test('each job of the CI sets up the tools that its steps need before it runs them', () => {
+    const jobs = ciJobs();
+    const before = (id, marker) => {
+        const at = jobs[id].indexOf(marker);
+        assert.ok(at >= 0, `${id}: no ${marker}`);
+        assert.ok(at < jobs[id].indexOf('node scripts/checks.mjs run'), `${id}: ${marker} after the checks`);
+    };
+    for (const id of Object.keys(jobs)) before(id, 'actions/setup-node@');
+    before('rust', 'components: rustfmt, clippy');
+    before('rust', 'rustup component add llvm-tools-preview');
+    before('rust', 'tool: cargo-llvm-cov@');
+    before('npm', 'targets: wasm32-unknown-unknown');
+    before('npm', 'tool: wasm-pack@');
+    before('msrv', `dtolnay/rust-toolchain@${MSRV}\n`);
+});
+
+// MSRVの版は、Cargo.tomlのrust-versionから読む。CIのmsrvのジョブは、その版のRustを入れる。
+test('the msrv job builds with the rust-version of Cargo.toml', () => {
+    assert.equal(MSRV, read('Cargo.toml').match(/^rust-version = "([^"]+)"/m)[1]);
+    assert.match(ciJobs().msrv, new RegExp(`uses: dtolnay/rust-toolchain@${MSRV.replace('.', '\\.')}\\n`));
+});
+
+// CIは、mainへのpushとPRで回る。外すのはdocs/の下だけで、フックが外すフォルダーと同じである。Markdownのファイルは外さない。
+test('the CI runs on pushes to main and on pull requests, and leaves out only what the hook leaves out', () => {
+    const ci = read('.github/workflows/ci.yml');
+    const on = ci.split('\non:\n')[1].split('\npermissions:')[0];
+    assert.equal(on, '  push:\n    branches: [main]\n    paths-ignore: ["docs/**"]\n  pull_request:\n    paths-ignore: ["docs/**"]\n');
+    assert.deepEqual(NO_JOB, LEFT_OUT);
+    assert.deepEqual(
+        LEFT_OUT.map(folder => `${folder}**`),
+        ['docs/**'],
+    );
+});
+
+// Markdownのファイルも、ほかのファイルと同じに、すべてのジョブを回す。テストのデータやdoctestかもしれない。外すのは、docs/の下だけである。
+test('a markdown file picks every job, and only the files under docs pick none', () => {
+    const all = Object.keys(JOBS);
+    for (const file of ['SPEC.md', 'example_ja.md', 'README.md', 'flatmarkdown/README.md', 'flatmarkdown-ast2html-wasm/README.md']) {
+        assert.deepEqual(jobsFor([file]), all, file);
+    }
+    assert.deepEqual(jobsFor(['flatmarkdown/src/lib.rs']), all);
+    assert.deepEqual(jobsFor(['docs/plans.md', 'docs/workspace.svg']), []);
+    assert.deepEqual(jobsFor([]), []);
+});
+
+// scripts/と.claude/だけの変更では、guardだけを回す。ただし、検査のコマンドを持つchecks.mjsとci.ymlの変更は、すべてのジョブを回す。
+test('a change to the scripts or the hook alone runs the guard, and a change to the commands runs every job', () => {
+    const all = Object.keys(JOBS);
+    assert.deepEqual(jobsFor(['scripts/hook.test.mjs', '.claude/hooks/verify-before-pr.mjs', '.claude/settings.json']), ['guard']);
+    assert.deepEqual(jobsFor(['scripts/verification.test.mjs', 'docs/plans.md']), ['guard']);
+    assert.deepEqual(jobsFor(['scripts/checks.mjs']), all);
+    assert.deepEqual(jobsFor(['.github/workflows/ci.yml']), all);
+    assert.deepEqual(jobsFor(['scripts/hook.test.mjs', 'Cargo.lock']), all);
+});
+
+// カバレッジは9割未満で失敗し、wasmのクレートのほかは、すべてのクレートを、ファイルを外さずに測る。
+test('the coverage fails under the floor and measures every crate but the wasm one, with no file left out', () => {
+    const args = covAlias();
+    const at = args.indexOf('--fail-under-lines');
+    assert.equal(args[at + 1], String(FLOOR));
+    assert.ok(!args.includes('--ignore-filename-regex'));
+    assert.ok(!args.includes('--exclude'));
+    assert.ok(args.includes('--no-rustc-wrapper'));
+    const measured = args.filter((_, i) => args[i - 1] === '-p');
+    assert.deepEqual([...measured].sort(), MEASURED);
+    assert.deepEqual(members().filter(m => !measured.includes(m)), NOT_MEASURED);
+});
+
+// コードに、カバレッジの測定から行を外す印がない。
+test('no code leaves lines out of the coverage with a comment or an attribute', () => {
+    const marks = /\b(v8|c8|istanbul) ignore\b|LCOV_EXCL|cfg(_attr)?\((not\()?coverage|coverage\(off\)|coverage_nightly/;
+    const files = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
+        .split('\n')
+        .filter(f => /\.(rs|js|mjs)$/.test(f) && f !== 'scripts/verification.test.mjs');
+    assert.deepEqual(
+        files.filter(f => marks.test(read(f))),
+        [],
+    );
+});
+
+// 段が要るプログラムやRustの部品は、段ごとに名前で書く。なければ段は飛ばさずに失敗し、何がないかを言う。
+test('a step names the programs it needs, and fails, never skips, when one is not there', async () => {
+    const steps = Object.values(JOBS).flatMap(job => job.steps);
+    for (const step of steps) assert.deepEqual(step.tools ?? [], NEEDED[step.run] ?? [], step.run);
+    for (const name of Object.values(NEEDED).flat()) assert.ok(TOOLS[name], name);
+
+    TOOLS['test-missing'] = { probe: 'node -e "process.exit(1)"', install: 'test' };
+    try {
+        const result = await withJob('test-missing', { dir: '.', steps: [{ does: 'test', run: 'node -e "process.exit(0)"', tools: ['test-missing'] }] }, () =>
+            runJob('test-missing', quiet),
+        );
+        assert.equal(result.failed.step, 'node -e "process.exit(0)"');
+        assert.match(result.failed.tail, /test-missing/);
+        assert.deepEqual(result.ran, []);
+    } finally {
+        delete TOOLS['test-missing'];
+    }
+});
+
+// MSRVのRustは、rustupのツールチェーンの一覧で確かめる。入っていなければ、rustupに入れさせずに、ないと言う。
+test('the rust of the msrv is looked for among the toolchains, and never installed by a step', () => {
+    assert.equal(TOOLS[`rust-${MSRV}`].probe, 'rustup toolchain list');
+    assert.ok(TOOLS[`rust-${MSRV}`].found(`stable-x86_64-unknown-linux-gnu (default)\n${MSRV}-x86_64-unknown-linux-gnu\n`));
+    assert.ok(!TOOLS[`rust-${MSRV}`].found(`stable-x86_64-unknown-linux-gnu (default)\n${MSRV}.0-x86_64-unknown-linux-gnu\n1.100.0-x86_64-pc-windows-msvc\n`));
+    for (const step of Object.values(JOBS).flatMap(job => job.steps)) assert.equal(step.env?.RUSTUP_AUTO_INSTALL ?? '0', '0', step.run);
+});
+
+// 段に書けるのは、段を回す側が読む値だけである。読まれない印の付いた段は、印が効かないまま回る。
+test('a step has only the values that the runner reads, and says what it does', () => {
+    const known = ['does', 'run', 'cwd', 'tools', 'env', 'hint'];
+    for (const [job, { steps }] of Object.entries(JOBS)) {
+        for (const step of steps) {
+            assert.deepEqual(
+                Object.keys(step).filter(key => !known.includes(key)),
+                [],
+                `${job}: ${step.run}`,
+            );
+            assert.ok(step.does in KINDS, `${job}: ${step.run}`);
+        }
+    }
+});
+
+// 段の出力は、段が終わるのを待たずに、出たそばからログに渡る。開発者が進み具合を見られるようにするため。
+test('the output of a step reaches the log while the step runs', async () => {
+    const script = join(tempFolder('flatmarkdown-stream-'), 'slow.mjs');
+    writeFileSync(script, "console.log('first'); setTimeout(() => console.log('second'), 1500);\n");
+    let firstAt;
+    const result = await withJob('test-slow', { dir: '.', steps: [{ does: 'test', run: `node "${script}"` }] }, () =>
+        runJob('test-slow', {
+            log: s => {
+                if (firstAt === undefined && s.includes('first')) firstAt = Date.now();
+            },
+        }),
+    );
+    const endedAt = Date.now();
+    assert.equal(result.failed, undefined);
+    assert.ok(endedAt - firstAt >= 1000, `the first line came ${endedAt - firstAt}ms before the end`);
+});
+
+// 落ちた段は、その出力の終わりを添えて知らせる。あとの段は回さない。
+test('a failed step tells the end of its output, and the steps after it do not run', async () => {
+    const result = await withJob(
+        'test-fails',
+        {
+            dir: '.',
+            steps: [
+                { does: 'test', run: 'node -e "console.log(41); process.exit(3)"' },
+                { does: 'test', run: 'node -e "process.exit(0)"' },
+            ],
+        },
+        () => runJob('test-fails', quiet),
+    );
+    assert.match(result.failed.tail, /41/);
+    assert.deepEqual(result.ran, []);
+});
+
+// CIでは、落ちた段と、その段のわけの手がかりを、GitHubの注釈（::error::）で出す。カバレッジの段は、テストの失敗か基準の割り込みかを言う。
+test('in the CI a failed step is told as an error of GitHub, with the hint of the step', () => {
+    const cov = JOBS.rust.steps.find(s => s.run === 'cargo cov --summary-only --locked');
+    assert.match(cov.hint, /--fail-under-lines in \.cargo\/config\.toml/);
+    const failed = { step: cov.run, tail: 'x', hint: cov.hint };
+    assert.deepEqual(errorLines(failed, { ci: true }), [`::error::failed: ${cov.run}: ${cov.hint}`]);
+    assert.deepEqual(errorLines(failed, { ci: false }), [`failed: ${cov.run}`, cov.hint, 'x']);
+});
+
+// フックの答えの1行は、通ったジョブと、回した段の数と種類を言う。
+test('the line of a job that passed tells how many steps of what kinds ran', () => {
+    const ran = JOBS.rust.steps.map(s => ({ step: s.run, does: s.does }));
+    assert.equal(reportOf('rust', { ran }), 'rust: 通りました。6段（検査3、ビルド1、テスト2）を回しました。');
+});
+
+// フックのログは、HEADのコミットの名前で、Gitの共通のフォルダーの下に置く。ワークツリーでも同じ場所になる。
+test('the log of the hook is named by the commit at HEAD, in the common folder of git', () => {
+    const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+    const common = resolve(ROOT, git('rev-parse', '--git-common-dir'));
+    assert.equal(logFileFor(ROOT), join(common, 'flatmarkdown-verify', `${git('rev-parse', 'HEAD')}.log`));
+});
+
+// PRの前のフックが、Claude Codeの設定にあり、時間切れは、すべてのジョブを冷えた状態から回せる長さである。
+test('the hook before a pull request is set, with a timeout long enough for every job', () => {
+    const { hooks } = JSON.parse(read('.claude/settings.json'));
+    const entry = hooks.PreToolUse.find(h => h.matcher === 'Bash|PowerShell');
+    assert.ok(entry);
+    const hook = entry.hooks.find(h => h.type === 'command' && h.command.includes('.claude/hooks/verify-before-pr.mjs'));
+    assert.ok(hook);
+    assert.equal(hook.timeout, HOOK_TIMEOUT);
+});
+
+// フックとその設定はgitに入る。ワークツリーと手元だけの設定は、gitに入らない。
+test('git keeps the hook and its setting, and ignores the worktrees and the local settings', () => {
+    const ignored = path => {
+        try {
+            execFileSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: ROOT });
+            return true;
+        } catch {
+            return false;
+        }
+    };
+    assert.equal(ignored('.claude/hooks/verify-before-pr.mjs'), false);
+    assert.equal(ignored('.claude/settings.json'), false);
+    assert.equal(ignored('.claude/worktrees/x/a.txt'), true);
+    assert.equal(ignored('.claude/settings.local.json'), true);
+});
+
+// scripts/のテストは、一時フォルダーをtemp-folder.mjsで作る。自分でmkdtempを呼ぶテストは、フォルダーを消し忘れる。
+test('the tests of scripts/ make their temporary folders with temp-folder.mjs, which removes them', () => {
+    const imports = text => [...text.matchAll(/^import \{([^}]*)\} from '[^']*';$/gm)].flatMap(m => m[1].split(',').map(name => name.trim()));
+    const tests = readdirSync(join(ROOT, 'scripts')).filter(name => name.endsWith('.test.mjs'));
+    assert.ok(tests.includes('hook.test.mjs'));
+    for (const name of tests) {
+        assert.deepEqual(
+            imports(read(`scripts/${name}`)).filter(imported => /^mkdtemp(Sync)?$/.test(imported)),
+            [],
+            name,
+        );
+    }
+    // What the regular expression above reads: the one way these files import
+    assert.deepEqual(imports("import { mkdtempSync, rmSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\n"), ['mkdtempSync', 'rmSync', 'tmpdir']);
+});
