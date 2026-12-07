@@ -132,14 +132,14 @@ The `cov` alias in `.cargo/config.toml` holds the crates, the floor, and the rea
 
 Before a pull request, run the mutation test. The CI does not run it.
 Each mutant builds the workspace again and runs all its tests, about 2 seconds a mutant on a fast machine.
-The workspace has about 500 mutants. Run them in parts on Linux, one part after another, such as in 16 shards of about 32 mutants, each in a minute or two:
+The workspace has about 500 mutants. Run them in parts on Linux, one part after another, such as in 32 shards of about 17 mutants, each in about two minutes:
 
 ```sh
 cargo mutants --list | wc -l       # how many mutants
 
-# One of 16 shards; run 0/16 to 15/16. Each shard replaces mutants.out/.
+# One of 32 shards; run 0/32 to 31/32. Each shard replaces mutants.out/.
 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=continue \
-  cargo mutants --shard 0/16
+  cargo mutants --shard 0/32
 
 # The mutants of one file
 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=continue \
