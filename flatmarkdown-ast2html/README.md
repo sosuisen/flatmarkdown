@@ -138,7 +138,11 @@ This is on purpose. Flat Markdown lets you write HTML in a note.
 
 Do not show the HTML of an AST that you do not trust without a sanitizer.
 
-Values that are text are escaped: the text itself, the info of a code fence, the title of an alert, the name of a hashtag, and the `alt` of an image.
+Every other value is escaped:
+
+- text: the text itself, the `literal` of code, a code block and math, the emoji of a shortcode, the title of an alert, the name of a hashtag, and the label of a footnote
+- attributes: the URL and the title of a link, the URL, the title and the `alt` of an image, the href of a wikilink and a hashtag, the name of a footnote in its `id` and `href`, and the info of a code fence in its `class`
+
 The `alt` of an image holds only the text of the image description, without tags.
 
 ## Versions

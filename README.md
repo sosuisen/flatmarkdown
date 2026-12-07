@@ -69,7 +69,11 @@ Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsaf
 
 ### Property tests
 
-Some tests check a property on many inputs with [bolero](https://github.com/camshaft/bolero), such as `flatmarkdown/tests/unclosed_block_properties.rs`.
+Some tests check a property on many inputs with [bolero](https://github.com/camshaft/bolero):
+
+- `flatmarkdown/tests/unclosed_block_properties.rs` and `flatmarkdown/tests/page_properties.rs` check how bodies are closed and split, and that a page is read as the items it was written with.
+- `flatmarkdown-ast2html/tests/properties.rs` checks the escaping and the tags of the HTML. Its inputs are Markdown given to `parse_body`, and ASTs made at random, with `"`, `<` and `&` in their strings.
+
 `cargo test` runs each of them for about one second with random inputs.
 A failing input is shrunk and printed with its `BOLERO_RANDOM_SEED`.
 The inputs saved in `__fuzz__/<test>/corpus/` and `__fuzz__/<test>/crashes/` next to the test file are run too.
@@ -81,12 +85,21 @@ BOLERO_RANDOM_TEST_TIME_MS=150000 cargo test -p flatmarkdown --test unclosed_blo
 ```
 
 [cargo-bolero](https://crates.io/crates/cargo-bolero) fuzzes one test, guided by coverage.
-It needs a nightly toolchain, and runs on Linux, macOS, or WSL, not on Windows:
+It needs a nightly toolchain, and runs on Linux, macOS, or WSL, not on Windows.
+It builds with the `fuzz` profile of the top `Cargo.toml`.
 
 ```sh
-cargo install cargo-bolero
+cargo install cargo-bolero --locked
+rustup toolchain install nightly
 cargo +nightly bolero test -p flatmarkdown closing_leaves_no_block_open_in_any_text -T 5min
+cargo +nightly bolero test -p flatmarkdown a_page_is_read_as_the_items_it_was_written_with -T 3min
+cargo +nightly bolero test -p flatmarkdown-ast2html the_html_of_any_ast_has_balanced_tags_and_the_text_of_the_ast -T 2min
 ```
+
+Give the package and the full name of one test, without the name of its file.
+`-T` is how long it runs; without it, it runs until you stop it.
+The corpus grows by megabytes a minute, so git ignores `__fuzz__/` (see `.gitignore`).
+When the fuzzer finds a failing input, add it as an example test.
 
 ## Release
 
