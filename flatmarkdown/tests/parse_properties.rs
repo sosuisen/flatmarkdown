@@ -12,7 +12,10 @@
 //! lines of Flat Markdown: [`Page`] below. Random strings almost never hold a metadata line, a
 //! hashtag, a page link, or a block that closes with a line.
 
+mod common;
+
 use bolero::{TypeGenerator, check};
+use common::{BlockLine, FrontMatter, LineBreak};
 use flatmarkdown::{
     BodyOptions, LinkResolution, parse_body, parse_body_with, parse_page, parse_page_with,
 };
@@ -66,24 +69,25 @@ impl Options {
     }
 }
 
-/// A page: maybe a front matter, then lines of Flat Markdown, each with its own line break.
+/// A page: maybe front matter, then lines of Flat Markdown, each with its own line break.
 #[derive(Debug, TypeGenerator)]
 struct Page {
-    front_matter: bool,
+    front_matter: Option<FrontMatter>,
     #[generator(bolero::produce::<Vec<PageLine>>().with().len(0usize..12))]
     lines: Vec<PageLine>,
 }
 
 impl Page {
     fn text(&self) -> String {
-        let mut text = if self.front_matter {
-            "---\ntitle: x\n---\n".to_string()
-        } else {
-            String::new()
-        };
+        let mut text = self
+            .front_matter
+            .as_ref()
+            .map_or_else(String::new, FrontMatter::text);
         for line in &self.lines {
             text.push_str(&line.kind.text());
-            text.push_str(line.line_break.text());
+            if line.run_on != 0 {
+                text.push_str(line.line_break.text());
+            }
         }
         text
     }
@@ -93,32 +97,16 @@ impl Page {
 struct PageLine {
     kind: PageLineKind,
     line_break: LineBreak,
-}
-
-/// The line break after a line. Without one, the next line goes on the same line.
-#[derive(Debug, TypeGenerator)]
-enum LineBreak {
-    Lf,
-    CrLf,
-    Cr,
-    None,
-}
-
-impl LineBreak {
-    fn text(&self) -> &'static str {
-        match self {
-            LineBreak::Lf => "\n",
-            LineBreak::CrLf => "\r\n",
-            LineBreak::Cr => "\r",
-            LineBreak::None => "",
-        }
-    }
+    /// One line in four has no line break, and the next line goes on the same line.
+    #[generator(0u8..4)]
+    run_on: u8,
 }
 
 #[derive(Debug, TypeGenerator)]
 enum PageLineKind {
     Metadata(Metadata),
     Inline(InlineLine),
+    /// A line that may open or close a block
     Block(BlockLine),
 }
 
@@ -445,62 +433,6 @@ impl LineMark {
             LineMark::Setext => "===\n".to_string(),
             LineMark::Table => "|a|b|\n|-|-|\n|".to_string(),
         }
-    }
-}
-
-/// Lines that open or close a block. One after another opens a block in a block.
-///
-/// These overlap with the lines of `Body` in `unclosed_block_properties.rs`. Each test file is
-/// its own crate, so sharing them needs a module of its own; that is left for later.
-const BLOCKS: &[&str] = &[
-    "```",
-    "````rust",
-    "~~~",
-    ">>>",
-    ">>>>",
-    ">>> [!NOTE]",
-    ">>>> [!tip] Title",
-    "> [!WARNING]",
-    "<!--",
-    "-->",
-    "<pre>",
-    "</pre>",
-    "<script>",
-    "</script>",
-    "<?",
-    "?>",
-    "<![CDATA[",
-    "]]>",
-    "<!DOCTYPE html",
-    ">",
-    "<div>",
-    "$$",
-    "---",
-    "***",
-    "[x]: /u",
-    "[^1]: n",
-    "    code",
-];
-
-/// A line that opens or closes a block, indented with up to three spaces, maybe after the mark
-/// of a list item, a quote, or another line.
-#[derive(Debug, TypeGenerator)]
-struct BlockLine {
-    #[generator(0usize..=3)]
-    indent: usize,
-    mark: LineMark,
-    #[generator(0..BLOCKS.len())]
-    index: usize,
-}
-
-impl BlockLine {
-    fn text(&self) -> String {
-        format!(
-            "{}{}{}",
-            " ".repeat(self.indent),
-            self.mark.text(),
-            BLOCKS[self.index]
-        )
     }
 }
 
