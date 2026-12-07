@@ -14,7 +14,7 @@
 mod common;
 
 use bolero::{TypeGenerator, check};
-use common::Body;
+use common::{Body, lf_place, with_lf};
 use flatmarkdown::{close_blocks, has_unclosed_block, split_body};
 
 /// A place to split a body at, counted in characters as `split_body` counts it.
@@ -47,11 +47,6 @@ fn closing_keeps_a_closed_body(body: &str) {
     if !has_unclosed_block(body) {
         assert_eq!(close_blocks(body), with_lf(body));
     }
-}
-
-/// `text` with each CRLF and each CR alone as LF, as every function reads it (#81).
-fn with_lf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// `close_blocks` gives back the same body the second time.
@@ -131,14 +126,6 @@ fn both_parts_of_any_text_are_closed_wherever_it_is_split() {
     check!()
         .with_type::<(String, At)>()
         .for_each(|(body, at)| both_parts_of_a_split_are_closed(body, at.place(body)));
-}
-
-/// The place in `with_lf(text)` of the place before the character `at` of `text`: the
-/// characters before it, with their line breaks as LF. The place between the CR and the LF of a
-/// CRLF is the place after the line break.
-fn lf_place(text: &str, at: usize) -> usize {
-    let before: String = text.chars().take(at).collect();
-    with_lf(&before).chars().count()
 }
 
 // 改行が混ざった本文を分けた結果は、改行をLFにした本文を、同じ所で分けた結果と同じである。CRLFのCRとLFの間の位置は、改行の後ろの位置になる（#81）。

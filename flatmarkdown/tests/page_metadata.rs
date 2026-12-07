@@ -15,7 +15,7 @@ fn page_items_with_metadata() {
     assert_eq!(items[1]["body"], "Plain paragraph");
 }
 
-// CRだけの改行も、LFと同じく行を分ける。メタデータ行は前の項目の本文に入らず、次のブロックに付く。Markdownのパーサーが、CRだけでも行を分けるためである。
+// CRだけの改行も、LFと同じく行を分ける。メタデータ行は前の項目の本文に入らず、次のブロックに付く。どの改行も、読む前にLFにするためである（#81）。
 #[test]
 fn a_lone_carriage_return_ends_a_line_of_a_page() {
     let page = parse_page("<!-- @ -->\na\rb\r\r<!-- @@ x=\"1\" -->\rnext\r");
@@ -69,6 +69,15 @@ fn front_matter_with_a_lone_carriage_return_keeps_the_items_in_any_form() {
         assert_eq!(items(page), [item(1, "1", "P")], "{page:?}");
         assert!(parse_page(page).front_matter.is_some(), "{page:?}");
     }
+}
+
+// CRLFの`---`の行のすぐ後ろが`---`の行のページは、LFだけで書いた同じページと同じく、front matterのない、2つの項目に読まれる。CRだけの改行を足した生成器が作った形である（#81）。
+#[test]
+fn two_dashes_lines_with_crlf_are_read_as_with_line_feeds() {
+    let page = parse_page("---\r\n---\n");
+    assert_eq!(page, parse_page("---\n---\n"));
+    assert_eq!(page.front_matter, None);
+    assert_eq!(page.items.len(), 2);
 }
 
 // 終わりの`---`の後ろがCRだけの改行でも、LFと同じくfront matterを閉じる。後ろの項目は、メタデータ行のとおりに読まれる（#81）。
