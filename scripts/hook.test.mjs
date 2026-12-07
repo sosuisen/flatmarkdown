@@ -478,6 +478,8 @@ test('the hook runs before every way of writing gh that makes a pull request', (
         'x=$[ 1 << 2 ]\ngh pr create --fill',
         'echo $(( 1 << 2 ))\ngh pr create --fill',
         'echo "$(echo $((1)) )" && gh pr create --fill',
+        '(( y = 1 << 2 ))\ngh pr create --fill\n2',
+        'x=$[ 1 << 2 ]\ngh pr create --fill\n2',
         // A here-document with no line of its end word runs to the end, and the hook takes the side
         // of running the checks when the words of a pull request are in it
         'cat << 2\ngh pr create --fill',
