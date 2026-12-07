@@ -67,6 +67,24 @@ When you raise `rust-version`, change the version of the `msrv` job in `.github/
 Clippy warnings do not fail the build.
 Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsafe_code`, `unused_must_use`, `dbg_macro`, `todo`, and `unimplemented`.
 
+### Property tests of flatmarkdown-ast2html
+
+`flatmarkdown-ast2html/tests/properties.rs` checks the escaping and the tags of the HTML with [bolero](https://github.com/camshaft/bolero).
+The inputs are Markdown given to `parse_body`, and ASTs made at random, with `"`, `<` and `&` in their strings.
+`cargo test` runs each property for one second with random inputs, and shrinks an input that fails.
+
+To fuzz a property, run `cargo bolero test` on macOS or Linux (WSL on Windows). It needs cargo-bolero and a nightly Rust:
+
+```sh
+cargo install cargo-bolero --locked
+rustup toolchain install nightly
+cargo +nightly bolero test -p flatmarkdown-ast2html the_html_of_any_ast_has_balanced_tags_and_the_text_of_the_ast -T 120s
+```
+
+Give the full name of one test. `-T` is how long it runs; without it, it runs until you stop it.
+The corpus goes to `flatmarkdown-ast2html/tests/__fuzz__/`, which git ignores. `cargo test` replays it too.
+When the fuzzer finds a failing input, add it as an example test.
+
 ## Release
 
 1. Set `version` in the `Cargo.toml` at the top of the repository. Set the same version in `flatmarkdown-ast` of `[workspace.dependencies]` in that file, in `flatmarkdown-ast2html` of `flatmarkdown-ast2html-wasm/Cargo.toml`, and in `flatmarkdown-ast2html-wasm/package.json`. Set it in the heading of `docs/workspace.svg` too. If the public functions or the dependencies changed, update the rest of that diagram. Merge the change into `main`.
