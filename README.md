@@ -70,6 +70,8 @@ Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsaf
 ### Property tests
 
 Some tests check a property on many inputs with [bolero](https://github.com/camshaft/bolero), such as `flatmarkdown/tests/unclosed_block_properties.rs`.
+`flatmarkdown/tests/parse_properties.rs` checks that `parse_page` and `parse_body` take any text without a panic, and that the JSON of a page is valid.
+The scanners of metadata lines and of hashtags are also given every line of up to six characters of the few characters that they look at (`flatmarkdown/src/page/metadata_scanner_tests.rs` and the tests in `flatmarkdown/src/hashtags.rs`).
 `cargo test` runs each of them for about one second with random inputs.
 A failing input is shrunk and printed with its `BOLERO_RANDOM_SEED`.
 The inputs saved in `__fuzz__/<test>/corpus/` and `__fuzz__/<test>/crashes/` next to the test file are run too.
@@ -78,6 +80,7 @@ To run them longer, give the time of each test in milliseconds:
 
 ```sh
 BOLERO_RANDOM_TEST_TIME_MS=150000 cargo test -p flatmarkdown --test unclosed_block_properties
+BOLERO_RANDOM_TEST_TIME_MS=150000 cargo test -p flatmarkdown --test parse_properties
 ```
 
 [cargo-bolero](https://crates.io/crates/cargo-bolero) fuzzes one test, guided by coverage.
