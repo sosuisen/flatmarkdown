@@ -12,8 +12,6 @@
 //! lines of Flat Markdown: [`Page`] below. Random strings almost never hold a metadata line, a
 //! hashtag, a page link, or a block that closes with a line.
 
-mod common;
-
 use bolero::{TypeGenerator, check};
 use flatmarkdown::{
     BodyOptions, LinkResolution, parse_body, parse_body_with, parse_page, parse_page_with,
@@ -121,8 +119,7 @@ impl LineBreak {
 enum PageLineKind {
     Metadata(Metadata),
     Inline(InlineLine),
-    /// Lines that open and close blocks, and other lines of a body
-    Blocks(common::Body),
+    Block(BlockLine),
 }
 
 impl PageLineKind {
@@ -130,7 +127,7 @@ impl PageLineKind {
         match self {
             PageLineKind::Metadata(metadata) => metadata.text(),
             PageLineKind::Inline(line) => line.text(),
-            PageLineKind::Blocks(body) => body.text(),
+            PageLineKind::Block(line) => line.text(),
         }
     }
 }
@@ -427,6 +424,62 @@ impl LineMark {
             LineMark::Setext => "===\n".to_string(),
             LineMark::Table => "|a|b|\n|-|-|\n|".to_string(),
         }
+    }
+}
+
+/// Lines that open or close a block. One after another opens a block in a block.
+///
+/// These overlap with the lines of `Body` in `unclosed_block_properties.rs`. Each test file is
+/// its own crate, so sharing them needs a module of its own; that is left for later.
+const BLOCKS: &[&str] = &[
+    "```",
+    "````rust",
+    "~~~",
+    ">>>",
+    ">>>>",
+    ">>> [!NOTE]",
+    ">>>> [!tip] Title",
+    "> [!WARNING]",
+    "<!--",
+    "-->",
+    "<pre>",
+    "</pre>",
+    "<script>",
+    "</script>",
+    "<?",
+    "?>",
+    "<![CDATA[",
+    "]]>",
+    "<!DOCTYPE html",
+    ">",
+    "<div>",
+    "$$",
+    "---",
+    "***",
+    "[x]: /u",
+    "[^1]: n",
+    "    code",
+];
+
+/// A line that opens or closes a block, indented with up to three spaces, maybe after the mark
+/// of a list item, a quote, or another line.
+#[derive(Debug, TypeGenerator)]
+struct BlockLine {
+    #[generator(0usize..=3)]
+    indent: usize,
+    mark: LineMark,
+    #[generator(0..BLOCKS.len())]
+    index: usize,
+}
+
+impl BlockLine {
+    fn text(&self) -> String {
+        format!(
+            "{}{}{}",
+            " ".repeat(self.indent),
+            self.mark.text(),
+            BLOCKS[self.index]
+        )
     }
 }
 
