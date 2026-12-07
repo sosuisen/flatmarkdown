@@ -87,17 +87,31 @@ A step needs these, besides Rust with rustfmt and clippy and Node.js:
 
 A step whose program is not there fails, and says what is missing and how to set it up. No step is skipped, and no step installs anything.
 
-Claude Code runs the hook `.claude/hooks/verify-before-pr.mjs` (set in `.claude/settings.json`) before it makes a pull request with `gh pr create` or with a POST to `.../pulls` through `gh api`.
+Claude Code runs the hook `.claude/hooks/verify-before-pr.mjs` (set in `.claude/settings.json`) before a Bash or PowerShell command that makes a pull request: `gh pr create` or `gh pr new`, a POST to `.../pulls` or the mutation `createPullRequest` through `gh api`.
+It reads gh however it is written: with global flags (`gh -R o/r pr create`), a path or quotes (`/usr/bin/gh`, `"gh"`), words before it (`env`, `sudo`, `time`, `timeout`, `nohup`, `command`, `exec`, `!`), in `{ }`, `if`, `$( )` or backquotes, after a comment or a line continued with `\`.
+A command that may run gh in a way the hook cannot read through, such as `bash -c "..."`, `eval`, `xargs`, `find -exec`, a variable (`$c`), or an alias or extension of gh (`gh prc`), counts as one when the words of a pull request are in it.
+Words that are only written, in quotes, a here-document or a comment, count as nothing.
 The hook runs the jobs that the commits of the branch pick, and stops the pull request when a step fails:
 
-- A change of only `docs/` picks no job. A change of only `scripts/` and `.claude/` picks `guard`. Any other change, and a change of `scripts/checks.mjs` or `.github/workflows/ci.yml`, picks every job.
-- The working tree must be committed: the checks run on the commits of the pull request.
+- A change of only `docs/` picks no job. A change of only `scripts/` and `.claude/` picks `guard`. Any other change, and a change of `scripts/checks.mjs` or `.github/workflows/ci.yml`, picks every job. A file that was moved counts by its old name and by its new name.
+- The checks run on the branch checked out, from the base of the command (`--base` or `-B` of that command only; `main` without it) to HEAD. So the hook stops a pull request when
+  - the working tree has changes that are not committed,
+  - HEAD is not pushed, unless the same command runs `git push` first (the pull request gets the pushed commits, and the hook checks HEAD),
+  - `--head` (or `head=` of `gh api`) names another branch, or `gh api` gives no head that the hook can read,
+  - the command names this repository from a folder that is not a checkout of it.
 - The output of the steps goes to a log in `.git/flatmarkdown-verify/`; `node scripts/checks.mjs log` prints its path. A job that passed on a commit is not run again for it.
 - The newer of `main` and the branch is used for the files of the checks (`.claude/hooks/`, `.claude/settings.json`, `scripts/`). When `main` changed them after the branch left it, the hook stops until the branch takes `main` in.
+- A hook that fails or runs out of time stops the pull request too: the setting has `"onFailure": "block"` (Claude Code 2.1.295 or later), and the hook exits with 2 on any end but an answer. The hook stops its checks after 29 minutes, a minute before the timeout of 30 minutes. A step that still runs then is not stopped: watch the log, and stop it by hand.
+
+The hook does not see a pull request made
+- by a script file that runs gh (`./make-pr.sh`), by a function or an alias of the shell, or by `Start-Process gh` of PowerShell,
+- by another program than gh: `curl` or another client of the API, `hub`, the web page of GitHub,
+- by a Claude Code session that started before the hook was on its checkout, or with `disableAllHooks` or `--settings '{"disableAllHooks": true}'`.
+The CI checks such a pull request after it is made.
 
 The `rust` job took about 100 seconds from a cold build on a Linux PC, and `guard` about 5 seconds (2026-12-08). The hook may run for 30 minutes, for slower machines and the first build of the coverage.
 
-`scripts/verification.test.mjs` guards the checks: the floor of the coverage, the crates it measures, the checks of each job and their order, the folders that pick no job, and that the CI and the hook use the same list. A change that lowers them fails there, and needs the consent of the developer.
+`scripts/verification.test.mjs` guards the checks: the floor of the coverage, the crates it measures, the checks of each job and their order, the folders that pick no job, that the CI and the hook use the same list, that no job or step of the CI has `continue-on-error` or `if:`, and the setting of the hook as it is (no `disableAllHooks`, `onFailure`, the timeout). A change that lowers them fails there, and needs the consent of the developer.
 
 Clippy warnings do not fail the build.
 Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsafe_code`, `unused_must_use`, `dbg_macro`, `todo`, and `unimplemented`.
