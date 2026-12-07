@@ -1,7 +1,7 @@
 //! Property tests of the escaping and the tags of the HTML (issue #60).
 //!
 //! The inputs are made by bolero. `cargo test` runs each property for about a second with random
-//! inputs, and shrinks an input that fails. `cargo bolero test properties::<name>` fuzzes one.
+//! inputs, and shrinks an input that fails. `cargo bolero test <name>` fuzzes one.
 //!
 //! The HTML is read back with the tokenizer of html5ever, not with its tree builder. The tree
 //! builder moves elements around to follow the content model (a table in a paragraph, a `li`
@@ -18,7 +18,9 @@ use bolero::generator::{ValueGenerator, produce};
 use bolero::{TypeGenerator, check};
 use flatmarkdown::parse_body;
 use flatmarkdown_ast::{AlertType, Alignment, ListDelimiter, ListType, Node, extract_text};
-use flatmarkdown_ast2html::{HtmlOptions, ast_to_html, ast_to_html_with, fill_href};
+use flatmarkdown_ast2html::{
+    HtmlOptions, ast_to_html, ast_to_html_with, fill_href, split_wikilink,
+};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
@@ -258,6 +260,8 @@ enum Piece {
     /// The prefix of the name of an inline footnote.
     InlineFootnote,
     Letter,
+    /// A digit, which the fragment pattern `\d+` matches.
+    Digit,
     Space,
     Newline,
     CarriageReturn,
@@ -278,6 +282,7 @@ impl Piece {
             Piece::Braces => s.push_str("{}"),
             Piece::InlineFootnote => s.push_str("__inline_"),
             Piece::Letter => s.push('a'),
+            Piece::Digit => s.push('1'),
             Piece::Space => s.push(' '),
             Piece::Newline => s.push('\n'),
             Piece::CarriageReturn => s.push('\r'),
@@ -625,13 +630,18 @@ impl GenOptions {
         HtmlOptions {
             hashtag_href: self.hashtag_href.text(),
             wikilink_href: self.wikilink_href.text(),
-            wikilink_fragment_pattern: match self.pattern {
-                Pattern::Empty => "",
-                Pattern::Digits => r"\d+",
-                Pattern::Anything => ".*",
-                Pattern::NotARegex => "(",
-            }
-            .to_string(),
+            wikilink_fragment_pattern: self.pattern.text().to_string(),
+        }
+    }
+}
+
+impl Pattern {
+    fn text(&self) -> &'static str {
+        match self {
+            Pattern::Empty => "",
+            Pattern::Digits => r"\d+",
+            Pattern::Anything => ".*",
+            Pattern::NotARegex => "(",
         }
     }
 }
@@ -707,18 +717,48 @@ fn the_url_and_the_title_of_a_link_stay_in_their_attributes() {
         });
 }
 
-// 画像のURL、題、代わりのテキストは、"や<や&を含んでも、img要素のsrc、title、altの値のまま読み戻せる。
+/// A child of the description of an image, and the text that it gives to the `alt`.
+#[derive(Debug, Clone, TypeGenerator)]
+enum AltPart {
+    Text(Txt),
+    Code(Txt),
+    Hashtag(Txt),
+    HtmlInline(Txt),
+    Emph(Txt),
+}
+
+impl AltPart {
+    /// The node, and its text in the `alt`: the README says that the `alt` holds only the text
+    /// of the description, without tags.
+    fn node_and_text(&self) -> (Node, String) {
+        match self {
+            AltPart::Text(t) => (Node::Text { value: t.text() }, t.text()),
+            AltPart::Code(t) => (Node::Code { literal: t.text() }, t.text()),
+            AltPart::Hashtag(t) => (Node::Hashtag { value: t.text() }, format!("#{}", t.text())),
+            AltPart::HtmlInline(t) => (Node::HtmlInline { value: t.text() }, t.text()),
+            AltPart::Emph(t) => (
+                Node::Emph {
+                    children: vec![Node::Text { value: t.text() }],
+                },
+                t.text(),
+            ),
+        }
+    }
+}
+
+// 画像のURL、題、代わりのテキストは、"や<や&を含んでも、img要素のsrc、title、altの値のまま読み戻せる。代わりのテキストは、コード、ハッシュタグ、生のHTML、強調の文字も含む。
 #[test]
 fn the_url_the_title_and_the_text_of_an_image_stay_in_their_attributes() {
-    check!()
-        .with_type::<(Txt, Txt, Txt)>()
-        .for_each(|(url, title, alt): &(Txt, Txt, Txt)| {
-            let (url, title, alt) = (url.text(), title.text(), alt.text());
+    check!().with_type::<(Txt, Txt, Vec<AltPart>)>().for_each(
+        |(url, title, parts): &(Txt, Txt, Vec<AltPart>)| {
+            let (url, title) = (url.text(), title.text());
+            let (children, alt): (Vec<Node>, String) =
+                parts.iter().map(AltPart::node_and_text).unzip();
             let image = Node::Embed {
                 url: url.clone(),
                 title: title.clone(),
                 props: Default::default(),
-                children: vec![Node::Text { value: alt.clone() }],
+                children,
             };
             let expected = if title.is_empty() {
                 attrs(&[("src", &url), ("alt", &alt)])
@@ -726,7 +766,8 @@ fn the_url_the_title_and_the_text_of_an_image_stay_in_their_attributes() {
                 attrs(&[("src", &url), ("alt", &alt), ("title", &title)])
             };
             assert_eq!(attributes_of(&ast_to_html(&image), "img"), expected);
-        });
+        },
+    );
 }
 
 // 脚注の参照の名前は、"や<や&を含んでも、idとhrefの値のまま読み戻せる。
@@ -827,15 +868,15 @@ fn the_info_string_of_a_code_block_stays_in_its_attribute() {
     });
 }
 
-// ウィキリンクのhrefは、テンプレートに"や<や&があっても、fill_hrefの値のまま読み戻せる。
+// ウィキリンクのhrefは、テンプレートやURLに"や<や&があっても、名前をテンプレートに入れ、fragmentを#の後ろに符号化してつないだ値のまま読み戻せる。
 #[test]
 fn the_href_of_a_wikilink_stays_in_its_attribute() {
-    check!()
-        .with_type::<(Txt, Txt)>()
-        .for_each(|(template, url): &(Txt, Txt)| {
+    check!().with_type::<(Txt, Txt, Pattern)>().for_each(
+        |(template, url, pattern): &(Txt, Txt, Pattern)| {
             let (template, url) = (template.text(), url.text());
             let options = HtmlOptions {
                 wikilink_href: template.clone(),
+                wikilink_fragment_pattern: pattern.text().to_string(),
                 ..HtmlOptions::default()
             };
             let html = ast_to_html_with(
@@ -845,12 +886,16 @@ fn the_href_of_a_wikilink_stays_in_its_attribute() {
                 },
                 &options,
             );
+            // `fill_href("{}", fragment)` is the fragment, percent-encoded as a name is.
+            let (name, fragment) = split_wikilink(&url, pattern.text());
+            let mut href = fill_href(&template, name);
+            if let Some(fragment) = fragment {
+                href = format!("{href}#{}", fill_href("{}", fragment));
+            }
             assert_eq!(
                 attributes_of(&html, "a"),
-                attrs(&[
-                    ("href", &fill_href(&template, &url)),
-                    ("data-wikilink", "true")
-                ])
+                attrs(&[("href", &href), ("data-wikilink", "true")])
             );
-        });
+        },
+    );
 }
