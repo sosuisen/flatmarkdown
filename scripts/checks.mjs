@@ -24,6 +24,9 @@ export const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..');
 // The oldest Rust that the workspace builds with: `rust-version` of the top Cargo.toml
 export const MSRV = readFileSync(join(ROOT, 'Cargo.toml'), 'utf8').match(/^rust-version = "([^"]+)"/m)?.[1];
 if (!MSRV) throw new Error('Cargo.toml has no rust-version');
+// The toolchain of that release. dtolnay/rust-toolchain@1.88 in the CI installs it as 1.88.0, and
+// `cargo +1.88` would look for a toolchain named 1.88, which is another one to rustup
+export const MSRV_TOOLCHAIN = MSRV.split('.').length === 2 ? `${MSRV}.0` : MSRV;
 
 // What a step does, as the hook tells it
 export const KINDS = {
@@ -48,12 +51,11 @@ export const TOOLS = {
         found: out => /^llvm-tools/m.test(out),
         install: 'rustup component add llvm-tools-preview',
     },
-    // `cargo +1.88` takes the toolchain named 1.88, not 1.88.0. rustup is asked for its list, so that
-    // nothing is installed to find out
-    [`rust-${MSRV}`]: {
+    // rustup is asked for its list, so that nothing is installed to find out
+    [`rust-${MSRV_TOOLCHAIN}`]: {
         probe: 'rustup toolchain list',
-        found: out => new RegExp(`^${MSRV.replaceAll('.', '\\.')}-`, 'm').test(out),
-        install: `rustup toolchain install ${MSRV}`,
+        found: out => new RegExp(`^${MSRV_TOOLCHAIN.replaceAll('.', '\\.')}-`, 'm').test(out),
+        install: `rustup toolchain install ${MSRV_TOOLCHAIN}`,
     },
 };
 
@@ -102,7 +104,7 @@ export const JOBS = {
     // Builds the workspace with the oldest supported Rust, so that `rust-version` stays true
     msrv: {
         dir: '.',
-        steps: [{ does: 'check', run: `cargo +${MSRV} check --workspace --all-targets --locked`, tools: [`rust-${MSRV}`] }],
+        steps: [{ does: 'check', run: `cargo +${MSRV_TOOLCHAIN} check --workspace --all-targets --locked`, tools: [`rust-${MSRV_TOOLCHAIN}`] }],
     },
 };
 
@@ -199,6 +201,8 @@ export async function runJob(name, { root = ROOT, log = s => process.stdout.writ
         const cwd = join(root, step.cwd ?? job.dir);
         const missing = missingTool(step.tools ?? [], { cwd, env });
         if (missing) {
+            // In the CI, the log is all that tells why the job failed
+            log(`\n$ (${step.cwd ?? job.dir}) ${step.run}\n${missing}がない。入れ方: ${TOOLS[missing].install}\n`);
             return { failed: { step: step.run, tail: `${missing}がない。入れ方: ${TOOLS[missing].install}`, hint: step.hint }, ran };
         }
         log(`\n$ (${step.cwd ?? job.dir}) ${step.run}\n`);
