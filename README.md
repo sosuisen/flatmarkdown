@@ -131,8 +131,8 @@ A line no test reaches is either removed, or given a test of the behaviour that 
 The `cov` alias in `.cargo/config.toml` holds the crates, the floor, and the reasons.
 
 Before a pull request, run the mutation test. The CI does not run it.
-Each mutant builds the workspace again and runs all its tests, about 2 seconds a mutant on a fast machine.
-The workspace has about 500 mutants. Run them in parts on Linux, one part after another, such as in 32 shards of about 17 mutants, each in about two minutes:
+Each mutant builds the workspace again and runs all its tests, which take about 7 seconds with the property tests; a mutant that fails a test early takes less.
+The workspace has about 530 mutants, which took about 55 minutes in all (2026-12-08). Run them in parts on Linux, one part after another, such as in 32 shards of about 17 mutants, each in about two minutes:
 
 ```sh
 cargo mutants --list | wc -l       # how many mutants
