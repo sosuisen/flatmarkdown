@@ -13,6 +13,8 @@
 
 use std::cell::RefCell;
 
+use bolero::generator::bolero_generator::Driver;
+use bolero::generator::{ValueGenerator, produce};
 use bolero::{TypeGenerator, check};
 use flatmarkdown::parse_body;
 use flatmarkdown_ast::{AlertType, Alignment, ListDelimiter, ListType, Node, extract_text};
@@ -189,19 +191,29 @@ fn shown_text(node: &Node) -> String {
         }
         Node::Embed { .. } | Node::HtmlInline { .. } | Node::HtmlBlock { .. } => String::new(),
         // A list takes each child as an item, and a table each child as a row and each child of
-        // a row as a cell: only their children are rendered, whatever node they are.
+        // a row as a cell: only their children are rendered, whatever node they are. The header
+        // rows go first, into the thead.
         Node::List { children, .. } => grandchildren(children),
-        Node::Table { children, .. } => children
-            .iter()
-            .map(|row| grandchildren(row.children()))
-            .collect(),
+        Node::Table { children, .. } => {
+            let (header, body): (Vec<&Node>, Vec<&Node>) = children
+                .iter()
+                .partition(|row| matches!(row, Node::TableRow { header: true, .. }));
+            header
+                .into_iter()
+                .chain(body)
+                .map(|row| grandchildren(row.children()))
+                .collect()
+        }
         _ => shown_all(node.children()),
     }
 }
 
 /// The text of the children of each of `nodes`.
 fn grandchildren(nodes: &[Node]) -> String {
-    nodes.iter().map(|node| shown_all(node.children())).collect()
+    nodes
+        .iter()
+        .map(|node| shown_all(node.children()))
+        .collect()
 }
 
 fn shown_all(nodes: &[Node]) -> String {
@@ -275,9 +287,19 @@ impl Piece {
     }
 }
 
-/// A string made of [`Piece`]s.
-#[derive(Debug, Clone, TypeGenerator)]
+/// A string made of up to twelve [`Piece`]s.
+#[derive(Debug, Clone)]
 struct Txt(Vec<Piece>);
+
+impl TypeGenerator for Txt {
+    fn generate<D: Driver>(driver: &mut D) -> Option<Self> {
+        produce::<Vec<Piece>>()
+            .with()
+            .len(0usize..=12)
+            .generate(driver)
+            .map(Txt)
+    }
+}
 
 impl Txt {
     fn text(&self) -> String {
@@ -362,37 +384,37 @@ fn markdown(pieces: &[MdPiece]) -> String {
 /// A node of any kind, with any strings. Turned into a [`Node`] by [`GenNode::node`].
 #[derive(Debug, Clone, TypeGenerator)]
 enum GenNode {
-    Document(Vec<GenNode>),
-    Paragraph(Vec<GenNode>),
-    Heading(u8, Vec<GenNode>),
+    Document(Kids),
+    Paragraph(Kids),
+    Heading(u8, Kids),
     CodeBlock(bool, Txt, Txt),
-    BlockQuote(Vec<GenNode>),
-    MultilineBlockQuote(Vec<GenNode>),
-    List(bool, u32, bool, Vec<GenNode>),
-    Item(Vec<GenNode>),
-    TaskItem(Option<Txt>, Vec<GenNode>),
-    Table(Vec<GenAlignment>, Vec<GenNode>),
-    TableRow(bool, Vec<GenNode>),
-    TableCell(Vec<GenNode>),
+    BlockQuote(Kids),
+    MultilineBlockQuote(Kids),
+    List(bool, u32, bool, Kids),
+    Item(Kids),
+    TaskItem(Option<Txt>, Kids),
+    Table(Vec<GenAlignment>, Kids),
+    TableRow(bool, Kids),
+    TableCell(Kids),
     ThematicBreak,
     HtmlBlock(Txt),
-    FootnoteDefinition(Txt, Vec<GenNode>),
-    Alert(GenAlertType, Option<Txt>, Vec<GenNode>),
-    Subtext(Vec<GenNode>),
+    FootnoteDefinition(Txt, Kids),
+    Alert(GenAlertType, Option<Txt>, Kids),
+    Subtext(Kids),
     Text(Txt),
     Softbreak,
     Linebreak,
-    Styled(Style, Vec<GenNode>),
+    Styled(Style, Kids),
     Code(Txt),
-    Link(Txt, Txt, Vec<GenNode>),
-    Embed(Txt, Txt, Vec<GenNode>),
+    Link(Txt, Txt, Kids),
+    Embed(Txt, Txt, Kids),
     FootnoteReference(Txt, u32),
     Shortcode(Txt, Txt),
     Math(Txt),
     HtmlInline(Txt),
-    Wikilink(Txt, Vec<GenNode>),
+    Wikilink(Txt, Kids),
     Hashtag(Txt),
-    Unknown(Txt, Vec<GenNode>),
+    Unknown(Txt, Kids),
 }
 
 #[derive(Debug, Clone, TypeGenerator)]
@@ -425,8 +447,23 @@ enum Style {
     SpoileredText,
 }
 
-fn nodes(gens: &[GenNode]) -> Vec<Node> {
-    gens.iter().map(GenNode::node).collect()
+fn nodes(kids: &Kids) -> Vec<Node> {
+    kids.0.iter().map(GenNode::node).collect()
+}
+
+/// The children of a [`GenNode`]: at most four, so that the bytes of an input make a deep tree
+/// rather than one wide level. bolero makes up to 64 items of a `Vec` by default.
+#[derive(Debug, Clone)]
+struct Kids(Vec<GenNode>);
+
+impl TypeGenerator for Kids {
+    fn generate<D: Driver>(driver: &mut D) -> Option<Self> {
+        produce::<Vec<GenNode>>()
+            .with()
+            .len(0usize..=4)
+            .generate(driver)
+            .map(Kids)
+    }
 }
 
 impl GenNode {
@@ -601,6 +638,10 @@ impl GenOptions {
 
 // ── Properties ──
 
+/// How deep a [`GenNode`] tree goes. bolero stops at 5 by default, which is just a list item in a
+/// document: a link in a strong text in a table cell is deeper.
+const MAX_DEPTH: usize = 8;
+
 /// Checks the tags and the text of the HTML of `node`, which has no raw HTML.
 fn assert_tags_and_text(node: &Node, html: &str) {
     assert_tags_balance(html);
@@ -625,22 +666,24 @@ fn the_html_of_parsed_markdown_has_balanced_tags_and_the_text_of_the_ast() {
 // 生のHTMLを含まないASTでは、どんな形のASTでも、出力のタグの開きと閉じがそろい、テキストはASTのテキストと一致する。
 #[test]
 fn the_html_of_any_ast_has_balanced_tags_and_the_text_of_the_ast() {
-    check!().with_type::<(GenNode, GenOptions)>().for_each(
-        |(gen_node, options): &(GenNode, GenOptions)| {
+    check!()
+        .with_type::<(GenNode, GenOptions)>()
+        .with_max_depth(MAX_DEPTH)
+        .for_each(|(gen_node, options): &(GenNode, GenOptions)| {
             let node = without_raw_html(gen_node.node());
             assert_tags_and_text(&node, &ast_to_html_with(&node, &options.options()));
-        },
-    );
+        });
 }
 
 // どんなASTを渡しても、生のHTMLを含んでいても、panicしない。
 #[test]
 fn rendering_any_ast_does_not_panic() {
-    check!().with_type::<(GenNode, GenOptions)>().for_each(
-        |(gen_node, options): &(GenNode, GenOptions)| {
+    check!()
+        .with_type::<(GenNode, GenOptions)>()
+        .with_max_depth(MAX_DEPTH)
+        .for_each(|(gen_node, options): &(GenNode, GenOptions)| {
             ast_to_html_with(&gen_node.node(), &options.options());
-        },
-    );
+        });
 }
 
 // リンクのURLと題は、"や<や&を含んでも、a要素のhrefとtitleの値のまま読み戻せる。
