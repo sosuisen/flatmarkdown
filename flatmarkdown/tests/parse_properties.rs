@@ -132,86 +132,151 @@ impl PageLineKind {
     }
 }
 
-/// A metadata line `<!-- @@ ID key="value" -->`, well formed or broken in many ways.
+/// A metadata line `<!-- @@ ID key="value" -->`: well formed, or broken in one way.
 #[derive(Debug, TypeGenerator)]
 struct Metadata {
-    leading_space: bool,
-    /// The level. No `@` at all is a broken line.
-    #[generator(0usize..=4)]
+    /// The level
+    #[generator(1usize..=4)]
     at_signs: usize,
-    id: Id,
+    id: bool,
     #[generator(bolero::produce::<Vec<Property>>().with().len(0usize..4))]
     properties: Vec<Property>,
-    /// The spaces before each element. None is a broken line.
-    #[generator(0usize..=2)]
+    /// The spaces before each element
+    #[generator(1usize..=2)]
     spaces: usize,
-    #[generator(0usize..=2)]
+    #[generator(1usize..=2)]
     spaces_before_end: usize,
-    end: End,
+    /// Whitespace after `-->`, which is allowed
+    trailing: Trailing,
+    broken: Option<Broken>,
 }
+
+const ID: &str = "2026-09-26-18-14-47-32W15WT";
 
 impl Metadata {
     fn text(&self) -> String {
+        let broken = |b: Broken| self.broken == Some(b);
         let mut line = String::new();
-        if self.leading_space {
+        if broken(Broken::LeadingSpace) {
             line.push(' ');
         }
         line.push_str("<!-- ");
-        line.push_str(&"@".repeat(self.at_signs));
-        let spaces = " ".repeat(self.spaces);
-        if let Some(id) = self.id.text() {
-            line.push_str(&spaces);
-            line.push_str(id);
+        if !broken(Broken::NoAtSign) {
+            line.push_str(&"@".repeat(self.at_signs));
         }
-        for property in &self.properties {
-            line.push_str(&spaces);
-            line.push_str(&property.text());
+        let spaces = if broken(Broken::NoSpaceBetween) {
+            String::new()
+        } else {
+            " ".repeat(self.spaces)
+        };
+        let id = match self.broken {
+            Some(Broken::LowerCaseId) => Some("2026-09-26-18-14-47-32w15wt"),
+            Some(Broken::LetterInDate) => Some("2026-09-2X-18-14-47-32W15WT"),
+            Some(Broken::ShortId) => Some("2026-09-26"),
+            _ => self.id.then_some(ID),
+        };
+        let mut elements: Vec<String> = id.into_iter().map(str::to_string).collect();
+        elements.extend(self.properties.iter().map(Property::text));
+        if broken(Broken::IdAfterProperty) {
+            elements.push(ID.to_string());
         }
-        line.push_str(&" ".repeat(self.spaces_before_end));
-        line.push_str(self.end.text());
+        if let Some(property) = self.broken.and_then(Broken::property) {
+            elements.push(property.to_string());
+        }
+        for element in elements {
+            line.push_str(&spaces);
+            line.push_str(&element);
+        }
+        if !broken(Broken::NoSpaceBeforeEnd) {
+            line.push_str(&" ".repeat(self.spaces_before_end));
+        }
+        match self.broken {
+            Some(Broken::MissingEnd) => {}
+            Some(Broken::EndTwice) => line.push_str("-->-->"),
+            Some(Broken::TextAfterEnd) => line.push_str("--> x"),
+            _ => line.push_str("-->"),
+        }
+        line.push_str(self.trailing.text());
         line
     }
 }
 
-#[derive(Debug, TypeGenerator)]
-enum Id {
-    None,
-    Valid,
-    /// Lower case is not in the tail of an HMTID
-    LowerCaseTail,
+/// One way to break a metadata line, so that it stays in the body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, TypeGenerator)]
+enum Broken {
+    LeadingSpace,
+    NoAtSign,
+    NoSpaceBetween,
+    NoSpaceBeforeEnd,
+    LowerCaseId,
     LetterInDate,
-    Short,
+    ShortId,
+    IdAfterProperty,
+    EmptyKey,
+    QuoteInKey,
+    SpaceInKey,
+    Unquoted,
+    NoValue,
+    Unterminated,
+    OtherEscape,
+    BackslashAtEnd,
+    QuoteInValue,
+    CommentEndInValue,
+    MissingEnd,
+    EndTwice,
+    TextAfterEnd,
 }
 
-impl Id {
-    fn text(&self) -> Option<&'static str> {
+impl Broken {
+    /// The broken property that this way adds after the others, if it adds one.
+    fn property(self) -> Option<&'static str> {
         match self {
-            Id::None => None,
-            Id::Valid => Some("2026-09-26-18-14-47-32W15WT"),
-            Id::LowerCaseTail => Some("2026-09-26-18-14-47-32w15wt"),
-            Id::LetterInDate => Some("2026-09-2X-18-14-47-32W15WT"),
-            Id::Short => Some("2026-09-26"),
+            Broken::EmptyKey => Some("=\"v\""),
+            Broken::QuoteInKey => Some("k\"=\"v\""),
+            Broken::SpaceInKey => Some("k k=\"v\""),
+            Broken::Unquoted => Some("k=v"),
+            Broken::NoValue => Some("k="),
+            Broken::Unterminated => Some("k=\"v"),
+            Broken::OtherEscape => Some("k=\"a\\n\""),
+            Broken::BackslashAtEnd => Some("k=\"a\\\""),
+            Broken::QuoteInValue => Some("k=\"a\"b\""),
+            Broken::CommentEndInValue => Some("k=\"a-->b\""),
+            _ => None,
         }
     }
 }
 
+#[derive(Debug, TypeGenerator)]
+enum Trailing {
+    None,
+    Space,
+    Tab,
+    IdeographicSpace,
+}
+
+impl Trailing {
+    fn text(&self) -> &'static str {
+        match self {
+            Trailing::None => "",
+            Trailing::Space => " ",
+            Trailing::Tab => "\t",
+            Trailing::IdeographicSpace => "\u{3000}",
+        }
+    }
+}
+
+/// A well-formed property `key="value"`.
 #[derive(Debug, TypeGenerator)]
 struct Property {
     key: Key,
     #[generator(bolero::produce::<Vec<ValuePiece>>().with().len(0usize..4))]
     value: Vec<ValuePiece>,
-    quotes: Quotes,
 }
 
 impl Property {
     fn text(&self) -> String {
         let value: String = self.value.iter().map(ValuePiece::text).collect();
-        let (open, close) = match self.quotes {
-            Quotes::Both => ("\"", "\""),
-            Quotes::OnlyOpening => ("\"", ""),
-            Quotes::None => ("", ""),
-        };
-        format!("{}={open}{value}{close}", self.key.text())
+        format!("{}=\"{value}\"", self.key.text())
     }
 }
 
@@ -219,8 +284,6 @@ impl Property {
 enum Key {
     Short,
     Word,
-    Empty,
-    WithQuote,
     WithHyphen,
     Japanese,
 }
@@ -230,8 +293,6 @@ impl Key {
         match self {
             Key::Short => "k",
             Key::Word => "plan",
-            Key::Empty => "",
-            Key::WithQuote => "k\"",
             Key::WithHyphen => "a-b",
             Key::Japanese => "キー",
         }
@@ -244,12 +305,8 @@ enum ValuePiece {
     Space,
     EscapedQuote,
     EscapedBackslash,
-    /// `\` before another character is not an escape of a value
-    OtherEscape,
-    Backslash,
-    Quote,
-    CommentEnd,
     Equals,
+    Hyphens,
     Japanese,
 }
 
@@ -260,45 +317,9 @@ impl ValuePiece {
             ValuePiece::Space => " ",
             ValuePiece::EscapedQuote => "\\\"",
             ValuePiece::EscapedBackslash => "\\\\",
-            ValuePiece::OtherEscape => "\\n",
-            ValuePiece::Backslash => "\\",
-            ValuePiece::Quote => "\"",
-            ValuePiece::CommentEnd => "-->",
             ValuePiece::Equals => "=",
+            ValuePiece::Hyphens => "--",
             ValuePiece::Japanese => "値",
-        }
-    }
-}
-
-#[derive(Debug, TypeGenerator)]
-enum Quotes {
-    Both,
-    OnlyOpening,
-    None,
-}
-
-/// The end of a metadata line. Whitespace after `-->` is allowed; text after it is not.
-#[derive(Debug, TypeGenerator)]
-enum End {
-    Close,
-    CloseAndSpace,
-    CloseAndTab,
-    CloseAndIdeographicSpace,
-    CloseAndText,
-    Missing,
-    Twice,
-}
-
-impl End {
-    fn text(&self) -> &'static str {
-        match self {
-            End::Close => "-->",
-            End::CloseAndSpace => "--> ",
-            End::CloseAndTab => "-->\t",
-            End::CloseAndIdeographicSpace => "-->\u{3000}",
-            End::CloseAndText => "--> x",
-            End::Missing => "",
-            End::Twice => "-->-->",
         }
     }
 }
