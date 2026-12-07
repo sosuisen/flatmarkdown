@@ -11,12 +11,16 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { JOBS, KINDS, MSRV, NO_JOB, ROOT, TOOLS, errorLines, jobsFor, logFileFor, reportOf, runJob } from './checks.mjs';
+import { JOBS, KINDS, MSRV, MSRV_TOOLCHAIN, NO_JOB, ROOT, TOOLS, errorLines, jobsFor, logFileFor, reportOf, runJob } from './checks.mjs';
 import { tempFolder } from './temp-folder.mjs';
 
 const read = path => readFileSync(join(ROOT, path), 'utf8');
 
 const FLOOR = 90;
+
+// The toolchain of the msrv job: the release of `rust-version`, as dtolnay/rust-toolchain names it
+// in the CI (`1.88` installs `1.88.0`). `cargo +1.88` would look for a toolchain named 1.88
+const TOOLCHAIN = `${MSRV}.0`;
 
 // The crates that `cargo cov` measures. flatmarkdown-ast2html-wasm is left out (PR #84, #67)
 const MEASURED = ['flatmarkdown', 'flatmarkdown-ast', 'flatmarkdown-ast2html'];
@@ -35,7 +39,7 @@ const STEPS = {
         'cargo cov --summary-only --locked',
     ],
     npm: ['npm run build', 'npm test'],
-    msrv: [`cargo +${MSRV} check --workspace --all-targets --locked`],
+    msrv: [`cargo +${TOOLCHAIN} check --workspace --all-targets --locked`],
 };
 
 // The programs and the parts of Rust that a step needs, besides node. Without one, the step fails
@@ -43,7 +47,7 @@ const STEPS = {
 const NEEDED = {
     'cargo cov --summary-only --locked': ['cargo-llvm-cov', 'llvm-tools'],
     'npm run build': ['npm', 'wasm-pack', 'wasm32'],
-    [`cargo +${MSRV} check --workspace --all-targets --locked`]: [`rust-${MSRV}`],
+    [`cargo +${TOOLCHAIN} check --workspace --all-targets --locked`]: [`rust-${TOOLCHAIN}`],
 };
 
 // The only folders whose files pick no job (the developer is asked in #63). A Markdown file
@@ -199,7 +203,7 @@ test('no code leaves lines out of the coverage with a comment or an attribute', 
     );
 });
 
-// 段が要るプログラムやRustの部品は、段ごとに名前で書く。なければ段は飛ばさずに失敗し、何がないかを言う。
+// 段が要るプログラムやRustの部品は、段ごとに名前で書く。なければ段は飛ばさずに失敗し、何がないかと入れ方を、ログにも言う。
 test('a step names the programs it needs, and fails, never skips, when one is not there', async () => {
     const steps = Object.values(JOBS).flatMap(job => job.steps);
     for (const step of steps) assert.deepEqual(step.tools ?? [], NEEDED[step.run] ?? [], step.run);
@@ -207,9 +211,12 @@ test('a step names the programs it needs, and fails, never skips, when one is no
 
     TOOLS['test-missing'] = { probe: 'node -e "process.exit(1)"', install: 'test' };
     try {
+        let logged = '';
         const result = await withJob('test-missing', { dir: '.', steps: [{ does: 'test', run: 'node -e "process.exit(0)"', tools: ['test-missing'] }] }, () =>
-            runJob('test-missing', quiet),
+            runJob('test-missing', { log: s => (logged += s) }),
         );
+        // The CI prints the log, and only the step in its error: the reason must be in the log
+        assert.match(logged, /test-missing.*test/);
         assert.equal(result.failed.step, 'node -e "process.exit(0)"');
         assert.match(result.failed.tail, /test-missing/);
         assert.deepEqual(result.ran, []);
@@ -220,9 +227,12 @@ test('a step names the programs it needs, and fails, never skips, when one is no
 
 // MSRVのRustは、rustupのツールチェーンの一覧で確かめる。入っていなければ、rustupに入れさせずに、ないと言う。
 test('the rust of the msrv is looked for among the toolchains, and never installed by a step', async () => {
-    assert.equal(TOOLS[`rust-${MSRV}`].probe, 'rustup toolchain list');
-    assert.ok(TOOLS[`rust-${MSRV}`].found(`stable-x86_64-unknown-linux-gnu (default)\n${MSRV}-x86_64-unknown-linux-gnu\n`));
-    assert.ok(!TOOLS[`rust-${MSRV}`].found(`stable-x86_64-unknown-linux-gnu (default)\n${MSRV}.0-x86_64-unknown-linux-gnu\n1.100.0-x86_64-pc-windows-msvc\n`));
+    assert.equal(MSRV_TOOLCHAIN, TOOLCHAIN);
+    const tool = TOOLS[`rust-${TOOLCHAIN}`];
+    assert.equal(tool.probe, 'rustup toolchain list');
+    // As rustup lists it in the CI, after dtolnay/rust-toolchain
+    assert.ok(tool.found(`stable-x86_64-unknown-linux-gnu\n${TOOLCHAIN}-x86_64-unknown-linux-gnu (active, default)\n`));
+    assert.ok(!tool.found(`stable-x86_64-unknown-linux-gnu (default)\n${MSRV}-x86_64-unknown-linux-gnu\n1.100.0-x86_64-pc-windows-msvc\n${TOOLCHAIN}1-x86_64-unknown-linux-gnu\n`));
     // rustup installs a toolchain that `cargo +<version>` names, unless this says no
     for (const step of Object.values(JOBS).flatMap(job => job.steps)) assert.equal(step.env, undefined, step.run);
     const result = await withJob('test-env', { dir: '.', steps: [{ does: 'test', run: `node -e "process.exit(process.env.RUSTUP_AUTO_INSTALL === '0' ? 0 : 1)"` }] }, () =>
