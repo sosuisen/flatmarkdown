@@ -112,14 +112,15 @@ const PREFIXES = {
 const OPAQUE = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell', 'cmd', 'eval', 'source', '.', 'xargs', 'parallel', 'watch', 'script', 'su']);
 
 // The simple commands of a shell command line, each with `runs`, the part with every quoted text,
-// comment and here-document blanked, `text`, the same part as it was written, and `at`, where it
-// starts. `line` is what `readLine` gives
+// comment and here-document blanked, `text`, the same part as it was written but for its comments
+// and the bodies of here-documents, `at`, where it starts, and `after`, the letter before it.
+// `line` is what `readLine` gives
 function commandParts(command, line = readLine(command)) {
     const parts = [];
     let start = 0;
     for (let i = 0; i <= line.runs.length; i++) {
         if (i < line.runs.length && !/[\n|;&()`]/.test(line.runs[i])) continue;
-        parts.push({ runs: line.runs.slice(start, i), text: command.slice(start, i), at: start });
+        parts.push({ runs: line.runs.slice(start, i), text: line.code.slice(start, i), at: start, after: line.runs[start - 1] });
         start = i + 1;
     }
     return parts;
@@ -142,8 +143,10 @@ function readLine(command) {
     ends[n] = 1;
     const bodies = [];
     const pending = [];
+    // A line break in a quoted text is blanked too: it ends no command. The breaks between the
+    // lines of a comment or a body are not in what is blanked
     const blank = (out, from, to) => {
-        for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' ';
+        for (let k = from; k < to; k++) out[k] = ' ';
     };
     // `$((...))`: arithmetic, where `<<` is a shift, not a here-document. Gives the index after it
     const skipArithmetic = i => {
@@ -440,10 +443,9 @@ function flagValue(args, long, short) {
 // `mintty`, a later one `agent-task`), and an alias may stand for any words, so its name tells
 // nothing. The developer sets no alias of gh. README.md tells that the hook does not see a pull
 // request made through one
+// `gh pr create --help` is checked too: `-h` may be the value of a flag (`--title -h`), and a list of
+// the flags that take one would be one more thing to keep up
 function readGh(args) {
-    // The help of a command runs nothing
-    const flags = args.slice(0, args.includes('--') ? args.indexOf('--') : args.length);
-    if (flags.includes('--help') || flags.includes('-h')) return undefined;
     let i = 0;
     // The global flags before the command
     while (i < args.length && args[i].startsWith('-')) i += args[i] === '-R' || args[i] === '--repo' ? 2 : 1;
@@ -526,10 +528,12 @@ function readApi(args, globalRepository) {
 // What a part of a command does about a pull request: undefined for nothing, `{ how: 'maybe' }`, or
 // what `readGh` gives, with the variables set before the command. `mayRun` is what `opaqueReader`
 // gives
-function readPart({ runs, text, at }, mayRun) {
+function readPart({ runs, text, at, after }, mayRun) {
     if (!runs.trim()) return undefined;
     const { env, words } = commandWords(shellWords(text));
     const name = programName(words[0]);
+    // A substitution may name gh: `` `which gh` pr create ``
+    if ((after === ')' || after === '`') && words[0] === 'pr' && readGh(words)) return { how: 'maybe', env };
     if (name === 'gh') {
         const read = readGh(words.slice(1));
         return read && { ...read, env };
