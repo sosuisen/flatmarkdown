@@ -29,6 +29,22 @@ fn a_line_of_backslashes_gets_one_more_when_written_and_one_less_when_read() {
     assert_eq!(body_from_file(file), body);
 }
 
+// CRだけやCRLFの改行の本文でも、段落の間の空行は`\`だけの行になる。改行はそのまま残り、読むと元に戻る。ページに書いても1つの項目のままである。
+#[test]
+fn a_blank_line_between_lines_of_any_line_break_is_written_as_a_backslash_line() {
+    for (body, file) in [
+        ("a\r\rb", "a\r\\\rb"),
+        ("a\r\n\r\nb", "a\r\n\\\r\nb"),
+        ("a\r\n\rb", "a\r\n\\\rb"),
+        ("\\\r\ra", "\\\\\r\\\ra"),
+    ] {
+        assert_eq!(body_to_file(body), file, "{body:?}");
+        assert_eq!(body_from_file(file), body, "{body:?}");
+        let page = parse_page(&format!("<!-- @ -->\n{file}\n"));
+        assert_eq!(page.items.len(), 1, "{body:?}");
+    }
+}
+
 // 空白やタブだけの行も空行として`\`だけの行になり、中の空白は残らない。
 #[test]
 fn a_line_of_spaces_is_written_as_a_backslash_line() {
@@ -341,25 +357,54 @@ fn any_line() -> impl Strategy<Value = String> {
     })
 }
 
+/// The line breaks that the parser of Markdown ends a line at.
+fn any_line_break() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec!["\n", "\r\n", "\r"])
+}
+
+/// `lines` joined, each line with the line break of `breaks` at its place. A LF after a CR and
+/// an empty line would make one CRLF with it, and the empty line would be lost, so it is a CR
+/// then.
+fn joined(lines: &[String], breaks: &[&str]) -> String {
+    let mut text = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        if i > 0 {
+            let line_break = breaks[(i - 1) % breaks.len()];
+            text.push_str(if text.ends_with('\r') && line_break == "\n" {
+                "\r"
+            } else {
+                line_break
+            });
+        }
+        text.push_str(line);
+    }
+    text
+}
+
 proptest! {
-    // どの本文も、ファイルに書いて読むと元に戻る。行は、ブロックを始めたり終えたりする行と、Markdownの記号を混ぜた行である。
+    // どの本文も、ファイルに書いて読むと元に戻る。行は、ブロックを始めたり終えたりする行と、Markdownの記号を混ぜた行である。改行は、LF、CRLF、CRだけが混ざる。
     #[test]
-    fn any_body_written_and_read_again_is_the_same(lines in prop::collection::vec(any_line(), 0..12)) {
-        let body = lines.join("\n");
+    fn any_body_written_and_read_again_is_the_same(
+        lines in prop::collection::vec(any_line(), 0..12),
+        breaks in prop::collection::vec(any_line_break(), 1..12),
+    ) {
+        let body = joined(&lines, &breaks);
         prop_assert_eq!(body_from_file(&body_to_file(&body)), body);
     }
 
-    // 段落の行と空行でできた本文は、ページに書いて読み戻しても、1つの項目のままである。
+    // 段落の行と空行でできた本文は、ページに書いて読み戻しても、1つの項目のままである。改行がLF、CRLF、CRだけのどれでも、混ざっていても同じである。読み戻した本文の改行はLFになる。
     #[test]
     fn a_paragraph_with_any_blank_lines_stays_one_item_in_a_page(
         lines in prop::collection::vec(prop_oneof!["", "[a-z]{1,5}"], 0..12),
         last in "[a-z]{1,5}",
+        breaks in prop::collection::vec(any_line_break(), 1..12),
     ) {
         // The last line has text: a page drops the blank lines at the end of a body
-        let body = format!("{}{last}", lines.iter().map(|line| format!("{line}\n")).collect::<String>());
+        let lines: Vec<String> = lines.into_iter().chain([last]).collect();
+        let body = joined(&lines, &breaks);
         let page = parse_page(&format!("<!-- @ -->\n{}\n", body_to_file(&body)));
 
-        prop_assert_eq!(page.items.len(), 1);
-        prop_assert_eq!(body_from_file(&page.items[0].body), body);
+        prop_assert_eq!(page.items.len(), 1, "{:?}", body);
+        prop_assert_eq!(body_from_file(&page.items[0].body), lines.join("\n"));
     }
 }
