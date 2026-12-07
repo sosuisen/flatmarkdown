@@ -3,3 +3,5 @@
 # The output of cargo-mutants
 /mutants.out
 /mutants.out.old
+# The corpus and the crashes of `cargo bolero test`. They grow by megabytes a minute.
+**/tests/__fuzz__/
