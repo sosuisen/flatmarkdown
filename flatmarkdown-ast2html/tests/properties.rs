@@ -188,8 +188,20 @@ fn shown_text(node: &Node) -> String {
             )
         }
         Node::Embed { .. } | Node::HtmlInline { .. } | Node::HtmlBlock { .. } => String::new(),
+        // A list takes each child as an item, and a table each child as a row and each child of
+        // a row as a cell: only their children are rendered, whatever node they are.
+        Node::List { children, .. } => grandchildren(children),
+        Node::Table { children, .. } => children
+            .iter()
+            .map(|row| grandchildren(row.children()))
+            .collect(),
         _ => shown_all(node.children()),
     }
+}
+
+/// The text of the children of each of `nodes`.
+fn grandchildren(nodes: &[Node]) -> String {
+    nodes.iter().map(|node| shown_all(node.children())).collect()
 }
 
 fn shown_all(nodes: &[Node]) -> String {
