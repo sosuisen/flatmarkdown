@@ -461,6 +461,16 @@ test('the hook runs before every way of writing gh that makes a pull request', (
         "echo \"$(cat <<'E'\n(x\nE\n)\"; gh pr create --fill",
         'echo $((1<<2))\ngh pr create --fill',
         'echo "$(echo "(")" && gh pr create --fill',
+        // The third review of #88: the help is not told from a value of a flag, so it is checked too
+        'gh pr create --help',
+        'gh pr create -h',
+        'gh pr create --title "-h"',
+        'gh pr create --body -h',
+        'gh pr create --title --help',
+        'gh pr create -t x -b -h',
+        // gh named by a substitution
+        '`which gh` pr create --fill',
+        '`which gh` pr new',
     ];
     for (const command of makes) assert.equal(answered(repo, command), true, command);
 });
@@ -529,9 +539,12 @@ test('the hook still does not run when the words are only written, not run', () 
         'bash scripts/x.sh # before gh pr create',
         "bash -c 'echo hi' && git log --grep 'gh pr create'",
         "echo $'gh pr create'",
-        // The help of gh
-        'gh pr create --help',
-        'gh pr create -h',
+        // The third review of #88: a line of a text of many lines, with a substitution in it
+        'git commit -m "$(cat <<EOF\nfix: x\n\ngh pr create in $(echo body)\nEOF\n)"',
+        'git commit -m "fix: x\n\nrun gh pr create after $(date)"',
+        'echo "a\nsudo gh pr create $(x)"',
+        "echo 'a\ngh pr create' `date`",
+        // The help of gh api, which names no path
         'gh api --help',
         // The commands and the help topics of gh 2.46 that make no pull request
         'gh cs list',
