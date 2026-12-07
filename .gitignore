@@ -1,2 +1,5 @@
 /target
 .claude/
+# The output of cargo-mutants
+/mutants.out
+/mutants.out.old
