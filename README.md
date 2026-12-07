@@ -74,7 +74,7 @@ Run the same on your machine:
 ```sh
 node scripts/checks.mjs run rust     # fmt, clippy, test, clippy with facet, package, coverage
 node scripts/checks.mjs run npm      # builds the npm package and runs its tests
-node scripts/checks.mjs run msrv     # cargo +1.88 check
+node scripts/checks.mjs run msrv     # cargo +1.88.0 check
 node scripts/checks.mjs run guard    # the tests of the checks and of the hook (node --test)
 node scripts/checks.mjs jobs <file>...  # the jobs that a change of the files picks
 ```
@@ -83,7 +83,7 @@ A step needs these, besides Rust with rustfmt and clippy and Node.js:
 
 - `rust`: cargo-llvm-cov and `llvm-tools-preview` (see "Coverage and mutation testing")
 - `npm`: wasm-pack and the target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`)
-- `msrv`: the toolchain of `rust-version` (`rustup toolchain install 1.88`)
+- `msrv`: the toolchain of the release of `rust-version` (`rustup toolchain install 1.88.0`; a toolchain installed as `1.88` has another name, and is not used)
 
 A step whose program is not there fails, and says what is missing and how to set it up. No step is skipped, and no step installs anything.
 
