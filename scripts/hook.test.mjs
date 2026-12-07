@@ -471,6 +471,16 @@ test('the hook runs before every way of writing gh that makes a pull request', (
         // gh named by a substitution
         '`which gh` pr create --fill',
         '`which gh` pr new',
+        '$(which gh) pr create --fill',
+        '{ `which gh` pr create --fill; }',
+        // The fourth review of #88: `<<` of arithmetic is no here-document
+        '(( y = 1 << 2 ))\ngh pr create --fill',
+        'x=$[ 1 << 2 ]\ngh pr create --fill',
+        'echo $(( 1 << 2 ))\ngh pr create --fill',
+        'echo "$(echo $((1)) )" && gh pr create --fill',
+        // A here-document with no line of its end word runs to the end, and the hook takes the side
+        // of running the checks when the words of a pull request are in it
+        'cat << 2\ngh pr create --fill',
     ];
     for (const command of makes) assert.equal(answered(repo, command), true, command);
 });
@@ -544,6 +554,10 @@ test('the hook still does not run when the words are only written, not run', () 
         'git commit -m "fix: x\n\nrun gh pr create after $(date)"',
         'echo "a\nsudo gh pr create $(x)"',
         "echo 'a\ngh pr create' `date`",
+        // The fourth review of #88: words after a substitution that is no name of a command
+        'echo "$(git rev-parse HEAD) pr create"',
+        'echo $(date) pr create',
+        'echo `date` pr new',
         // The help of gh api, which names no path
         'gh api --help',
         // The commands and the help topics of gh 2.46 that make no pull request
