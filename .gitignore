@@ -1,2 +1,3 @@
 /target
-.claude/
+.claude/# The corpus and the crashes of `cargo bolero test`. They grow by megabytes a minute.
+**/tests/__fuzz__/
