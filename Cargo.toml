@@ -26,6 +26,8 @@ repository = "https://github.com/sosuisen/flatmarkdown"
 # flatmarkdown-ast2html-wasm names the version of flatmarkdown-ast2html in its own Cargo.toml.
 [workspace.dependencies]
 flatmarkdown-ast = { version = "=0.11.1", path = "flatmarkdown-ast" }
+# The property tests (the dev-dependencies of the crates that have them).
+bolero = "0.13.7"
 
 # Clippy warnings stay warnings, so that a new lint of a new toolchain does not stop the build.
 # Only the lints below are errors: each one marks code that must not reach a release.
