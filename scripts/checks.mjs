@@ -156,14 +156,63 @@ export function logFileFor(root = ROOT) {
     return join(resolve(root, git('rev-parse', '--git-common-dir')), 'flatmarkdown-verify', `${git('rev-parse', 'HEAD')}.log`);
 }
 
+// The steps that run, by the id of their process. On Linux and macOS each is the leader of a
+// process group with the programs it starts (cargo, rustc)
+const running = new Set();
+
+// Stops each step that runs, with the programs it started. On Windows, taskkill stops the tree of
+// the process (not tried on Windows)
+function stopSteps() {
+    for (const pid of running) {
+        try {
+            if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'], { stdio: 'ignore' });
+            else process.kill(-pid, 'SIGKILL');
+        } catch {
+            // It ended already
+        }
+    }
+    running.clear();
+}
+
+// When the process that runs the steps ends, the steps end too: the hook answers at its deadline and
+// exits, or Claude Code stops it, and no cargo goes on behind. A signal ends the process as it would
+// without this handler, with 128 and the number of the signal
+let watching = false;
+function stopStepsAtTheEnd() {
+    if (watching) return;
+    watching = true;
+    process.on('exit', stopSteps);
+    for (const [signal, number] of [
+        ['SIGHUP', 1],
+        ['SIGINT', 2],
+        ['SIGTERM', 15],
+    ]) {
+        process.on(signal, () => {
+            stopSteps();
+            process.exit(128 + number);
+        });
+    }
+}
+
 // Runs a command in the shell of this OS. `log` gets the output as it comes. Resolves to
 // { status, out }, with all of the output
 export function runCommand(command, { cwd, env, log }) {
     // The shell is called by hand: `shell: true` warns that the command is not escaped (DEP0190)
     const [shell, args] = process.platform === 'win32' ? [env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${command}"`]] : ['/bin/sh', ['-c', command]];
+    stopStepsAtTheEnd();
     return new Promise(done => {
         let out = '';
-        const child = spawn(shell, args, { cwd, env, windowsVerbatimArguments: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+        // A group of its own (detached), so that the programs of the step can be stopped with it. On
+        // Windows, detached would open a window
+        const child = spawn(shell, args, {
+            cwd,
+            env,
+            detached: process.platform !== 'win32',
+            windowsHide: true,
+            windowsVerbatimArguments: process.platform === 'win32',
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        if (child.pid !== undefined) running.add(child.pid);
         const take = chunk => {
             out += chunk;
             log(chunk);
@@ -172,7 +221,10 @@ export function runCommand(command, { cwd, env, log }) {
         child.stdout.setEncoding('utf8').on('data', take);
         child.stderr.setEncoding('utf8').on('data', take);
         child.on('error', e => take(String(e)));
-        child.on('close', status => done({ status: status ?? 1, out }));
+        child.on('close', status => {
+            running.delete(child.pid);
+            done({ status: status ?? 1, out });
+        });
     });
 }
 
