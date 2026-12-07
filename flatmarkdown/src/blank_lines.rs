@@ -5,6 +5,7 @@
 //! would change the shape of other blocks.
 
 use crate::ast::options;
+use crate::page::{lines_with_breaks, source_lines};
 use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
@@ -34,7 +35,8 @@ const BLANK: &str = "\\";
 /// that a blank line of spaces that became a line of one backslash comes back empty.
 pub fn body_to_file(body: &str) -> String {
     let blocks = blocks(body);
-    let mut lines: Vec<String> = body.split('\n').map(escaped).collect();
+    let (lines, breaks): (Vec<&str>, Vec<&str>) = lines_with_breaks(body).into_iter().unzip();
+    let mut lines: Vec<String> = lines.into_iter().map(escaped).collect();
     // The lines of the paragraph that the last joined run made
     let mut joined: Option<RangeInclusive<usize>> = None;
     for run in blank_runs(body, &blocks) {
@@ -45,7 +47,12 @@ pub fn body_to_file(body: &str) -> String {
             joined = Some(paragraph);
         }
     }
-    lines.join("\n")
+    // Each line keeps its line break, as it is: a page reads any of them as the end of a line
+    lines
+        .iter()
+        .zip(breaks)
+        .map(|(line, line_break)| format!("{line}{line_break}"))
+        .collect()
 }
 
 /// `line` with one more backslash when it is a line of backslashes, so that it is not read as
@@ -129,16 +136,17 @@ fn content_of_lines(blocks: &[Block], lines: &RangeInclusive<usize>) -> String {
 /// `body` as it is read from a page: each line of backslashes loses one, so that a line of one
 /// backslash is a blank line again.
 pub fn body_from_file(body: &str) -> String {
-    body.split('\n')
-        .map(|line| {
-            if is_backslashes(line) {
+    lines_with_breaks(body)
+        .into_iter()
+        .flat_map(|(line, line_break)| {
+            let line = if is_backslashes(line) {
                 &line[BLANK.len()..]
             } else {
                 line
-            }
+            };
+            [line, line_break]
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
 /// Whether `line` is one backslash or more, and nothing else.
@@ -195,7 +203,7 @@ fn content<'a>(node: &'a AstNode<'a>) -> String {
 /// The runs of blank lines of `body` that are outside every block, the first first.
 fn blank_runs(body: &str, blocks: &[Block]) -> Vec<RangeInclusive<usize>> {
     let mut runs: Vec<RangeInclusive<usize>> = Vec::new();
-    for (index, line) in body.split('\n').enumerate() {
+    for (index, line) in source_lines(body).into_iter().enumerate() {
         if !line.trim().is_empty() || blocks.iter().any(|block| block.lines.contains(&index)) {
             continue;
         }

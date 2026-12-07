@@ -131,21 +131,28 @@ fn parse_metadata_line(line: &str) -> Option<ItemMetadata> {
 /// Front matter is the one place where the parser ends a line at LF only. The lines of a page
 /// with front matter are split by [`page_lines`].
 pub(crate) fn source_lines(text: &str) -> Vec<&str> {
+    lines_with_breaks(text)
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect()
+}
+
+/// The lines of `text` as [`source_lines`] splits it, each with the line break after it: `\n`,
+/// `\r\n`, `\r`, or nothing for a last line without one. Joined again, they are `text`.
+pub(crate) fn lines_with_breaks(text: &str) -> Vec<(&str, &str)> {
     let mut lines = Vec::new();
-    let mut start = 0;
     let mut rest = text;
     while let Some(end) = rest.find(['\n', '\r']) {
-        lines.push(&text[start..start + end]);
         let break_len = if rest[end..].starts_with("\r\n") {
             2
         } else {
             1
         };
-        start += end + break_len;
-        rest = &text[start..];
+        lines.push((&rest[..end], &rest[end..end + break_len]));
+        rest = &rest[end + break_len..];
     }
     if !rest.is_empty() {
-        lines.push(rest);
+        lines.push((rest, ""));
     }
     lines
 }
