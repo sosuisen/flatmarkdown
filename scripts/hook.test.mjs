@@ -546,7 +546,8 @@ export const runJob = () => new Promise(() => setInterval(() => {}, 1000));
     const answer = runHook(repo, 'gh pr create', repo.branch, { env: { FLATMARKDOWN_VERIFY_DEADLINE: '1' } });
     assert.equal(answer.permissionDecision, 'deny');
     assert.match(answer.permissionDecisionReason, /時間/);
-    assert.ok(Date.now() - started < 30000);
+    // A deadline of one second, and a few seconds of git around it
+    assert.ok(Date.now() - started < 8000, `${Date.now() - started} ms`);
 });
 
 // The marks and the log of the runs before, so that the next run of the hook runs the jobs again
