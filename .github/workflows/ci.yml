@@ -25,6 +25,13 @@ jobs:
       # [workspace.lints] of Cargo.toml do.
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo test --workspace --locked
+      # Runs the tests once more, in a build that counts the lines, and fails below 90% of the
+      # lines. The `cov` alias in .cargo/config.toml holds the crates and the floor.
+      - run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.4
+      - run: cargo cov --summary-only --locked
       # The derive of facet is only built with its feature
       - run: cargo clippy -p flatmarkdown-ast --features facet --all-targets --locked
       # Builds each crate from its packaged files, as crates.io would. The tests above cannot
