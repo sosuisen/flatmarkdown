@@ -255,3 +255,42 @@ pub(crate) fn process_hashtags(node: &mut Node) {
     }
     *children = new_children;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{all_strings, string_of};
+
+    /// The characters that the hashtag scanner looks at, and one of each other kind.
+    const HASHTAG_CHARS: &[char] = &[' ', '#', '/', '-', '_', 'a', '0', '.', 'あ'];
+
+    /// Splits `text` into hashtags, and checks that the parts give back the text, with the
+    /// `#` of each hashtag. The scanner does not panic either.
+    fn split_keeps_the_text(text: &str) {
+        let joined: String = split_hashtags(text)
+            .into_iter()
+            .map(|node| match node {
+                Node::Text { value } => value,
+                Node::Hashtag { value } => format!("#{value}"),
+                other => panic!("{text:?} gave {other:?}"),
+            })
+            .collect();
+        assert_eq!(joined, text);
+    }
+
+    // 決まった9種類の文字でできた6文字までのどの文字列も、ハッシュタグに分けるとpanicせず、分けた部分をつなぐと元に戻る。すべての文字列を試す。
+    #[test]
+    fn hashtag_scanner_takes_every_short_text_of_its_characters() {
+        for text in all_strings(HASHTAG_CHARS, 6) {
+            split_keeps_the_text(&text);
+        }
+    }
+
+    // 決まった9種類の文字でできた、より長い文字列も、ハッシュタグに分けるとpanicせず、分けた部分をつなぐと元に戻る。
+    #[test]
+    fn hashtag_scanner_takes_longer_texts_of_its_characters() {
+        bolero::check!()
+            .with_generator(bolero::produce::<Vec<u8>>().with().len(7usize..=24))
+            .for_each(|indices| split_keeps_the_text(&string_of(HASHTAG_CHARS, indices)));
+    }
+}
