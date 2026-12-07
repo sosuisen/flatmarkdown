@@ -31,6 +31,9 @@ const BLANK: &str = "\\";
 /// It may also change what the paragraph after it reads: a link reference definition at its
 /// start, as `[x]: /u`, would be text of the paragraph, and `[x]` would be no link.
 ///
+/// A line may end with LF, CRLF, or a CR alone, as the parser reads them all as the end of a
+/// line. Each line keeps its line break.
+///
 /// [`body_from_file`] does not look at the blocks, so any body comes back as it was, except
 /// that a blank line of spaces that became a line of one backslash comes back empty.
 pub fn body_to_file(body: &str) -> String {
