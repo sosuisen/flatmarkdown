@@ -318,7 +318,7 @@ pub fn parse_page(input: &str) -> Page {
 mod tests {
     use super::*;
     use crate::body::{BodyOptions, LinkResolution};
-    use crate::test_support::page;
+    use crate::test_support::{all_strings, page, string_of};
     use serde_json::{Value, json};
 
     // ---- Metadata line syntax ----
@@ -493,6 +493,34 @@ mod tests {
             let line = format!("<!-- @ 2026-09-26-18-14-47-{tail} -->");
             assert!(parse_metadata_line(&line).is_none(), "{tail}");
         }
+    }
+
+    // ---- Every short metadata line (#58) ----
+
+    /// The characters that the metadata scanner looks at, and one of each other kind.
+    const METADATA_CHARS: &[char] = &[' ', '@', '=', '"', '\\', '-', '>', 'a', '0'];
+
+    /// Scans `<!-- @` and `text`, with and without ` -->` after it: without it, only a text
+    /// that ends with `-->` itself is scanned further.
+    fn scan_metadata_lines(text: &str) {
+        let _ = parse_metadata_line(&format!("<!-- @{text} -->"));
+        let _ = parse_metadata_line(&format!("<!-- @{text}"));
+    }
+
+    // 決まった9種類の文字でできた6文字までのどの文字列も、メタデータ行として読むとpanicしない。すべての文字列を試す。
+    #[test]
+    fn metadata_scanner_takes_every_short_line_of_its_characters() {
+        for text in all_strings(METADATA_CHARS, 6) {
+            scan_metadata_lines(&text);
+        }
+    }
+
+    // 決まった9種類の文字でできた、より長い文字列も、メタデータ行として読むとpanicしない。
+    #[test]
+    fn metadata_scanner_takes_longer_lines_of_its_characters() {
+        bolero::check!()
+            .with_generator(bolero::produce::<Vec<u8>>().with().len(7usize..=24))
+            .for_each(|indices| scan_metadata_lines(&string_of(METADATA_CHARS, indices)));
     }
 
     // ---- Page parsing ----
