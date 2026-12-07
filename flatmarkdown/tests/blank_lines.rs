@@ -29,17 +29,17 @@ fn a_line_of_backslashes_gets_one_more_when_written_and_one_less_when_read() {
     assert_eq!(body_from_file(file), body);
 }
 
-// CRだけやCRLFの改行の本文でも、段落の間の空行は`\`だけの行になる。改行はそのまま残り、読むと元に戻る。ページに書いても1つの項目のままである。
+// CRだけやCRLFの改行の本文でも、段落の間の空行は`\`だけの行になる。改行はLFになり、読むと、改行をLFにした本文に戻る。ページに書いても1つの項目のままである。
 #[test]
 fn a_blank_line_between_lines_of_any_line_break_is_written_as_a_backslash_line() {
     for (body, file) in [
-        ("a\r\rb", "a\r\\\rb"),
-        ("a\r\n\r\nb", "a\r\n\\\r\nb"),
-        ("a\r\n\rb", "a\r\n\\\rb"),
-        ("\\\r\ra", "\\\\\r\\\ra"),
+        ("a\r\rb", "a\n\\\nb"),
+        ("a\r\n\r\nb", "a\n\\\nb"),
+        ("a\r\n\rb", "a\n\\\nb"),
+        ("\\\r\ra", "\\\\\n\\\na"),
     ] {
         assert_eq!(body_to_file(body), file, "{body:?}");
-        assert_eq!(body_from_file(file), body, "{body:?}");
+        assert_eq!(body_from_file(file), with_lf(body), "{body:?}");
         let page = parse_page(&format!("<!-- @ -->\n{file}\n"));
         assert_eq!(page.items.len(), 1, "{body:?}");
     }
@@ -357,6 +357,11 @@ fn any_line() -> impl Strategy<Value = String> {
     })
 }
 
+/// `text` with each CRLF and each CR alone as LF, as every function reads it.
+fn with_lf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// The line breaks that the parser of Markdown ends a line at.
 fn any_line_break() -> impl Strategy<Value = &'static str> {
     prop::sample::select(vec!["\n", "\r\n", "\r"])
@@ -382,14 +387,14 @@ fn joined(lines: &[String], breaks: &[&str]) -> String {
 }
 
 proptest! {
-    // どの本文も、ファイルに書いて読むと元に戻る。行は、ブロックを始めたり終えたりする行と、Markdownの記号を混ぜた行である。改行は、LF、CRLF、CRだけが混ざる。
+    // どの本文も、ファイルに書いて読むと、改行をLFにした本文に戻る。行は、ブロックを始めたり終えたりする行と、Markdownの記号を混ぜた行である。改行は、LF、CRLF、CRだけが混ざる。
     #[test]
     fn any_body_written_and_read_again_is_the_same(
         lines in prop::collection::vec(any_line(), 0..12),
         breaks in prop::collection::vec(any_line_break(), 1..12),
     ) {
         let body = joined(&lines, &breaks);
-        prop_assert_eq!(body_from_file(&body_to_file(&body)), body);
+        prop_assert_eq!(body_from_file(&body_to_file(&body)), with_lf(&body));
     }
 
     // 段落の行と空行でできた本文は、ページに書いて読み戻しても、1つの項目のままである。改行がLF、CRLF、CRだけのどれでも、混ざっていても同じである。読み戻した本文の改行はLFになる。

@@ -6,6 +6,7 @@ mod blocks;
 mod body;
 mod footnotes;
 mod hashtags;
+mod line_breaks;
 mod links;
 mod page;
 

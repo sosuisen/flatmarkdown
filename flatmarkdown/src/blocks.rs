@@ -4,7 +4,8 @@
 //! takes the items after it.
 
 use crate::ast::options;
-use crate::page::{source_lines, split_page};
+use crate::line_breaks::{normalized, normalized_place};
+use crate::page::split_page;
 use crate::parse_page;
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
@@ -19,6 +20,7 @@ const AFTER: &str = "<!-- @ unclosed=\"after\" -->\nafter";
 /// Whether `body` ends inside a block that is still open, such as a fenced code block without
 /// its closing fence. Such a body takes the items after it when it is written into a page.
 pub fn has_unclosed_block(body: &str) -> bool {
+    let body = normalized(body);
     let page = parse_page(&format!("{BEFORE}\n{body}\n\n{AFTER}\n"));
     !page.items.last().is_some_and(|item| {
         item.body == "after"
@@ -44,7 +46,7 @@ pub fn has_unclosed_block(body: &str) -> bool {
 ///
 /// [`body_to_file`]: crate::body_to_file
 pub fn top_level_blocks(body: &str) -> usize {
-    blocks(body).len()
+    blocks(&normalized(body)).len()
 }
 
 /// `body` cut into its top-level blocks, in order, as `parse_page` cuts it into items when it
@@ -66,14 +68,17 @@ pub fn top_level_blocks(body: &str) -> usize {
 /// alone would be another block, such as the `*` of an empty list item, the part of the table
 /// is two blocks when it is read again.
 pub fn split_into_blocks(body: &str) -> Vec<String> {
-    blocks(body).iter().map(|part| close_blocks(part)).collect()
+    blocks(&normalized(body))
+        .iter()
+        .map(|part| close_blocks(part))
+        .collect()
 }
 
 /// The top-level blocks of `body` as `parse_page` splits it into items, each with its
 /// metadata line. The blocks are not closed.
 fn blocks(body: &str) -> Vec<String> {
     let page = format!("{BEFORE}\n{body}\n");
-    let lines = source_lines(&page);
+    let lines: Vec<&str> = page.lines().collect();
     split_page(&page)
         .1
         .into_iter()
@@ -89,9 +94,11 @@ fn blocks(body: &str) -> Vec<String> {
 }
 
 /// `body` with the closing lines of the blocks it ends inside, so that it takes no item after
-/// it. A body that ends inside no block is given back as it is.
+/// it. A body that ends inside no block is given back as it is, with each CRLF and each CR alone
+/// as LF, as every function of this crate reads them.
 pub fn close_blocks(body: &str) -> String {
-    closed(body, &open_blocks(body))
+    let body = normalized(body);
+    closed(&body, &open_blocks(&body))
 }
 
 /// Splits `body` before its character `at`, as Enter splits an item. When the place is inside
@@ -101,7 +108,13 @@ pub fn close_blocks(body: &str) -> String {
 /// A place inside an opening line, such as between the backticks of a fence, leaves the
 /// closing line of the block alone in the part after it, where it opens a block. That part is
 /// closed too, so the promise holds for any place.
+///
+/// `at` counts the characters of `body` as it is given: a CRLF is two of them. The parts have
+/// LF as their line breaks, and a place between the CR and the LF of a CRLF is the place after
+/// that line break.
 pub fn split_body(body: &str, at: usize) -> (String, String) {
+    let at = normalized_place(body, at);
+    let body = normalized(body);
     let place = body.char_indices().nth(at).map_or(body.len(), |(i, _)| i);
     let (before, after) = body.split_at(place);
     let open = open_blocks(before);
@@ -128,7 +141,7 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
     if !has_unclosed_block(body) {
         return Vec::new();
     }
-    let lines = source_lines(body);
+    let lines: Vec<&str> = body.lines().collect();
     let arena = Arena::new();
     // A page has a line break after the body. Without it, a line such as `<pre` at the end is
     // read as a paragraph, and not as the HTML block it is in the page
