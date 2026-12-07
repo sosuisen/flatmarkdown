@@ -67,6 +67,61 @@ When you raise `rust-version`, change the version of the `msrv` job in `.github/
 Clippy warnings do not fail the build.
 Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsafe_code`, `unused_must_use`, `dbg_macro`, `todo`, and `unimplemented`.
 
+### Coverage and mutation testing
+
+Setup, once:
+
+```sh
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked
+cargo install cargo-mutants --locked
+```
+
+After a change, read the coverage for the lines no test reaches:
+
+```sh
+cargo cov            # a table per file
+cargo cov --html     # target/llvm-cov/html/index.html, line by line
+```
+
+`cargo cov` measures `flatmarkdown`, `flatmarkdown-ast`, and `flatmarkdown-ast2html`, and fails when less than 90% of the lines are covered.
+The lines are counted over the three crates together, because the tests of one crate run the code of another.
+The CI runs it too, after `cargo test`.
+A line no test reaches is either removed, or given a test of the behaviour that needs it.
+`flatmarkdown-ast2html-wasm` is not measured: its code runs only in wasm, and the tests of the npm package run it.
+The `cov` alias in `.cargo/config.toml` holds the crates, the floor, and the reasons.
+
+Before a pull request, run the mutation test. The CI does not run it.
+Each mutant builds the workspace again and runs all its tests, about 2 seconds a mutant on a fast machine.
+The workspace has about 500 mutants. Run them in parts on Linux, one part after another, such as in 16 shards of about 32 mutants, each in a minute or two:
+
+```sh
+cargo mutants --list | wc -l       # how many mutants
+
+# One of 16 shards; run 0/16 to 15/16. Each shard replaces mutants.out/.
+systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=continue \
+  cargo mutants --shard 0/16
+
+# The mutants of one file
+systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=continue \
+  cargo mutants -f flatmarkdown/src/page.rs
+
+# Only the changed code
+git diff main...HEAD > /tmp/pr.diff
+systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 -p OOMPolicy=continue \
+  cargo mutants --in-diff /tmp/pr.diff
+```
+
+`systemd-run` caps the memory of cargo and the tests at 4 GB.
+The timeout of cargo-mutants does not guard the memory: a mutant that stops a loop from moving on can fill all the memory of the machine in seconds.
+A mutant of `read_footnote_label` once made a test grow to 14 GB in 13 seconds.
+Under the cap, only that test is killed, and the mutant counts as caught.
+macOS and Windows have no such cap; there, run few mutants at a time and watch the memory of the tests.
+
+The result is in `mutants.out/`, which git ignores; `mutants.out/missed.txt` lists the mutants no test caught.
+A missed mutant is either removed with its code, or caught by a new or a stronger test.
+`.cargo/mutants.toml` holds the settings: every mutant runs the tests of the whole workspace, the timeout is twice the time of the tests, and `flatmarkdown-ast2html-wasm` is skipped, as `cargo cov` skips it.
+
 ## Release
 
 1. Set `version` in the `Cargo.toml` at the top of the repository. Set the same version in `flatmarkdown-ast` of `[workspace.dependencies]` in that file, in `flatmarkdown-ast2html` of `flatmarkdown-ast2html-wasm/Cargo.toml`, and in `flatmarkdown-ast2html-wasm/package.json`. Set it in the heading of `docs/workspace.svg` too. If the public functions or the dependencies changed, update the rest of that diagram. Merge the change into `main`.
