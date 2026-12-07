@@ -629,6 +629,7 @@ dependencies = [
 name = "flatmarkdown"
 version = "0.11.1"
 dependencies = [
+ "bolero",
  "comrak",
  "flatmarkdown-ast",
  "proptest",
