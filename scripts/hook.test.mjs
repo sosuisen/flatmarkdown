@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -20,11 +20,12 @@ const HOOK = '.claude/hooks/verify-before-pr.mjs';
 const CHECKS = JSON.stringify(pathToFileURL(join(ROOT, 'scripts', 'checks.mjs')).href);
 
 // A list of checks with one job per entry of `jobs`. Each run appends the name of the job to RAN,
-// and runs one test. The lines of the answer come from the real list of checks
+// and runs one test. No changed file picks no job, as the real list does: a base read wrong makes
+// the diff empty, and the jobs do not run. The lines of the answer come from the real list of checks
 const stub = jobs => `import { appendFileSync } from 'node:fs';
 export { reportOf } from ${CHECKS};
 export const JOBS = ${JSON.stringify(Object.fromEntries(jobs.map(j => [j, { dir: '.' }])))};
-export const jobsFor = () => Object.keys(JOBS);
+export const jobsFor = files => (files.length > 0 ? Object.keys(JOBS) : []);
 export const logFileFor = () => process.env.RAN + '.log';
 export function runJob(name) {
   appendFileSync(process.env.RAN, name + '\\n');
@@ -75,21 +76,37 @@ function repository() {
     git(branch, 'checkout', '-q', '-b', 'feature');
     write(branch, 'app.txt', 'two\n');
     commit(branch, 'change the app');
+    git(branch, 'push', '-q', '-u', 'origin', 'feature');
     return { tmp, main, branch, ran: join(tmp, 'ran.txt') };
 }
 
+// Commits every change, and pushes it when the branch has an upstream: the hook checks what the
+// pull request gets, which is what was pushed
 function commit(dir, message) {
     git(dir, 'add', '-A');
     git(dir, 'commit', '-q', '-m', message);
+    try {
+        git(dir, 'rev-parse', '-q', '--verify', '@{u}');
+    } catch {
+        return;
+    }
+    git(dir, 'push', '-q');
+}
+
+// Runs the hook of main for `command` in the branch, or in `cwd`. Returns how the process ended
+function runHookProcess({ main, branch, ran }, command, cwd = branch, { input, env = {} } = {}) {
+    return spawnSync(process.execPath, [join(main, HOOK)], {
+        input: input ?? JSON.stringify({ tool_input: { command }, cwd }),
+        encoding: 'utf8',
+        env: { ...process.env, RAN: ran, FLATMARKDOWN_VERIFY_HANDED: '', GH_REPO: '', ...env },
+        timeout: 60000,
+    });
 }
 
 // Runs the hook of main for `command` in the branch, or in `cwd`. Returns the answer of the hook
-function runHook({ main, branch, ran }, command = 'gh pr create', cwd = branch) {
-    const r = spawnSync(process.execPath, [join(main, HOOK)], {
-        input: JSON.stringify({ tool_input: { command }, cwd }),
-        encoding: 'utf8',
-        env: { ...process.env, RAN: ran, FLATMARKDOWN_VERIFY_HANDED: '' },
-    });
+function runHook(repo, command = 'gh pr create', cwd = repo.branch, options = {}) {
+    const { ran } = repo;
+    const r = runHookProcess(repo, command, cwd, options);
     assert.equal(r.status, 0, r.stderr);
     const out = r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput : {};
     return { ...out, ran: existsSync(ran) ? readFileSync(ran, 'utf8').split('\n').filter(Boolean) : [] };
@@ -198,6 +215,7 @@ test('the hook stops when main has newer checks', () => {
     assert.deepEqual(answer.ran, []);
 
     git(repo.branch, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main');
+    git(repo.branch, 'push', '-q');
     assert.deepEqual(runHook(repo).ran, ['old', 'new']);
 });
 
@@ -275,7 +293,7 @@ test('the hook stops when the working tree has changes that are not committed', 
 // 回すジョブがなければ（docs/だけの変更）、フックは何も回さず、何も答えない。
 test('the hook runs nothing and says nothing when the changes pick no job', () => {
     const repo = repository();
-    write(repo.branch, 'scripts/checks.mjs', stub(['old']).replace('export const jobsFor = () => Object.keys(JOBS);', 'export const jobsFor = () => [];'));
+    write(repo.branch, 'scripts/checks.mjs', stub(['old']).replace('export const jobsFor = files => (files.length > 0 ? Object.keys(JOBS) : []);', 'export const jobsFor = () => [];'));
     commit(repo.branch, 'pick no job');
 
     assert.deepEqual(runHook(repo), { ran: [] });
@@ -364,4 +382,257 @@ export const runJob = () => ({ remote: [] });
     assert.equal(answer.permissionDecision, 'deny');
     const head = git(repo.branch, 'rev-parse', 'HEAD');
     assert.equal(existsSync(join(repo.tmp, `odd-${head}`)), false);
+});
+
+// ghの書き方を変えても、PRを作るコマンドの前には動く。大域フラグ、`pr new`、前に付く語（command、env、time、nohup、timeout、sudo、exec、!）、パスや`\`や引用符で書いたgh、`{ }`やif、バッククォート、行の継続、コメントのあとの行、GraphQLのcreatePullRequest、くっついたフィールド（#88の見直し）。
+test('the hook runs before every way of writing gh that makes a pull request', () => {
+    const repo = repository();
+    const makes = [
+        'gh -R o/r pr create --fill',
+        'gh --repo o/r pr create --fill',
+        'gh --repo=o/r pr create --fill',
+        'gh pr new --fill',
+        'gh pr -R o/r create --fill',
+        'command gh pr create --fill',
+        'env X=1 gh pr create --fill',
+        'env -u GH_TOKEN GH_PROMPT_DISABLED=1 gh pr create --fill',
+        '/usr/bin/gh pr create --fill',
+        'gh.exe pr create --fill',
+        '\\gh pr create --fill',
+        '"gh" pr create --fill',
+        "'gh' 'pr' 'create' --fill",
+        'g"h" p\'r\' cre\\ate --fill',
+        'time gh pr create --fill',
+        'time -p gh pr create --fill',
+        'nohup gh pr create --fill',
+        'timeout 60 gh pr create --fill',
+        'timeout -s KILL 5m gh pr create --fill',
+        'sudo gh pr create --fill',
+        'sudo -u me gh pr create --fill',
+        'exec gh pr create --fill',
+        '! gh pr create --fill',
+        'nice -n 5 gh pr create --fill',
+        '{ gh pr create --fill; }',
+        'if true; then gh pr create --fill; fi',
+        'while false; do :; done; until true; do :; done && gh pr create --fill',
+        'f() { gh pr create --fill; }; f',
+        'echo `gh pr create --fill`',
+        'x=`gh pr create --fill`',
+        'echo "made `gh pr create --fill`"',
+        'x=$(gh pr create --fill)',
+        '(gh pr create --fill)',
+        'git push & gh pr create --fill',
+        'true | gh pr create --fill',
+        'true || gh pr create --fill',
+        'gh  pr\tcreate --fill',
+        'gh pr \\\ncreate --fill',
+        'gh \\\n  pr \\\n  create \\\n  --fill',
+        "echo hi # it's here\ngh pr create --fill",
+        'echo hi #\ngh pr create --fill',
+        'GH_REPO=o/r gh pr create --fill',
+        "gh api graphql -f query='mutation { createPullRequest(input: {}) { clientMutationId } }'",
+        'gh api graphql -F query=@create.graphql -f x=createPullRequest',
+        'gh api repos/o/r/pulls -fhead=feature',
+        'gh api repos/o/r/pulls/ -f head=feature',
+        'gh api /repos/o/r/pulls -f head=feature',
+        'gh api -XPOST repos/o/r/pulls --input body.json',
+        'gh api --method POST repos/o/r/pulls --input body.json',
+        'gh api repos/o/r/pulls --field head=feature',
+        'gh api repos/o/r/pulls --raw-field=head=feature',
+        'gh -R o/r api repos/o/r/pulls -f head=feature',
+    ];
+    for (const command of makes) assert.equal(answered(repo, command), true, command);
+});
+
+// ghの外のプログラムに渡したり、変数やエイリアスで呼んだりする形は、中身を見分けきれない。PRを作る言葉があれば、回す側に倒す（#88の見直し）。
+test('the hook runs when gh may make a pull request in a form it cannot read through', () => {
+    const repo = repository();
+    const maybe = [
+        'bash -c "gh pr create --fill"',
+        "sh -c 'gh pr create --fill'",
+        'zsh -c "gh pr new"',
+        'pwsh -Command "gh pr create --fill"',
+        'eval "gh pr create --fill"',
+        'c="gh pr create --fill"; $c',
+        'c="gh pr create --fill"; ${c}',
+        'echo create | xargs gh pr',
+        'xargs -n1 gh pr create < list.txt',
+        "bash <<'E'\ngh pr create --fill\nE",
+        'gh my-alias --fill',
+        'gh prc',
+        'sudo -E -u me env A=1 nice gh pr create --fill',
+    ];
+    for (const command of maybe) assert.equal(answered(repo, command), true, command);
+});
+
+// PRを作る言葉が、書いただけの文字（引用符、ヒアドキュメント、コメント、ほかのghのコマンド）にあるだけなら、今までどおり動かない。
+test('the hook still does not run when the words are only written, not run', () => {
+    const repo = repository();
+    const texts = [
+        'gh pr list --search "pr create"',
+        'gh pr view 12 # then gh pr create',
+        '# gh pr create\ngit status',
+        'git log --oneline # gh pr create later',
+        'gh issue create --title "gh pr create fails" --body x',
+        'gh api repos/o/r/issues -f title="gh pr create"',
+        'gh api repos/o/r/pulls/12/comments -f body=x',
+        'gh api repos/o/r/pulls/12/reviews -f event=APPROVE',
+        "gh api graphql -f query='query { viewer { login } }'",
+        'gh pr checkout 12',
+        'gh pr edit 12 --title "pr create"',
+        'gh help pr create',
+        'echo "x" | grep "gh pr create"',
+        'cat <<E > notes.md\nrun bash -c "gh pr create" by hand\nE',
+        'gh',
+    ];
+    for (const command of texts) assert.equal(answered(repo, command), false, command);
+});
+
+// フックが落ちても、終わらなくても、PRは通らない。どの道で終わっても、終了コードは0（答えを出した）か2（止める）である。Claude Codeは、そのほかの終了コードを、止めない誤りとして扱うため（#88の見直し）。
+test('the hook stops the pull request when its input is not json, or when a check never ends', () => {
+    const repo = repository();
+    const broken = runHookProcess(repo, undefined, undefined, { input: 'not json' });
+    assert.ok(broken.status === 2 || JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision === 'deny', `status ${broken.status}`);
+
+    // A promise that never settles ends the process with nothing left to run
+    write(
+        repo.branch,
+        'scripts/checks.mjs',
+        `export const JOBS = { stuck: { dir: '.' } };
+export const jobsFor = () => ['stuck'];
+export const logFileFor = () => process.env.RAN + '.log';
+export const runJob = () => new Promise(() => {});
+`,
+    );
+    commit(repo.branch, 'a check that never ends');
+    const stuck = runHookProcess(repo, 'gh pr create');
+    assert.equal(stuck.status, 2, stuck.stdout);
+    assert.match(stuck.stderr, /PR/);
+});
+
+// 回り続けるジョブは、フックの持ち時間（設定の時間切れより短い）で止め、PRを止める。古いClaude Codeは、設定の`onFailure`を読まないため。
+test('the hook stops the pull request when a check runs past its deadline', () => {
+    const repo = repository();
+    write(
+        repo.branch,
+        'scripts/checks.mjs',
+        `export const JOBS = { slow: { dir: '.' } };
+export const jobsFor = () => ['slow'];
+export const logFileFor = () => process.env.RAN + '.log';
+export const runJob = () => new Promise(() => setInterval(() => {}, 1000));
+`,
+    );
+    commit(repo.branch, 'a check that runs on');
+    const started = Date.now();
+    const answer = runHook(repo, 'gh pr create', repo.branch, { env: { FLATMARKDOWN_VERIFY_DEADLINE: '1' } });
+    assert.equal(answer.permissionDecision, 'deny');
+    assert.match(answer.permissionDecisionReason, /時間/);
+    assert.ok(Date.now() - started < 30000);
+});
+
+// The marks and the log of the runs before, so that the next run of the hook runs the jobs again
+function forget(repo) {
+    rmSync(repo.ran, { force: true });
+    rmSync(`${repo.ran}.log`, { force: true });
+    for (const mark of readdirSync(repo.tmp).filter(name => name.startsWith('old-'))) rmSync(join(repo.tmp, mark));
+}
+
+// 土台は、PRを作るコマンドの`--base`と`-B`からだけ読む。ほかのコマンドの`-B`や、本文の中の`--base`は読まない（#88の見直し）。
+test('the hook reads the base only from the command that makes the pull request', () => {
+    const repo = repository();
+    const onMain = [
+        'git checkout -B feature && gh pr create --fill',
+        'gh pr create --title t --body "use --base feature next time"',
+        "gh pr create --body-file - <<'E'\nmerge into --base feature\nE",
+        'gh pr create --base main --fill',
+        'gh pr create -B main --fill',
+        'gh pr create --base=main --fill',
+        'gh api repos/o/r/pulls -f head=feature -f base=main',
+    ];
+    for (const command of onMain) {
+        forget(repo);
+        assert.deepEqual(runHook(repo, command).ran, ['old'], command);
+    }
+    // The base named in the command: the diff from it is empty, so no job runs
+    git(repo.branch, 'push', '-q', 'origin', 'feature:other');
+    forget(repo);
+    assert.deepEqual(runHook(repo, 'gh pr create --base other --fill').ran, []);
+});
+
+// `--head`や`-H`で、今のブランチと違うブランチを挙げたら、PRを止める。検証するのは、このチェックアウトのコミットだけだからである（#88の見直し）。
+test('the hook stops a pull request of a branch other than the one checked out', () => {
+    const repo = repository();
+    for (const command of ['gh pr create --head other --fill', 'gh pr create -H other --fill', 'gh pr create --head=o:other --fill', 'gh api repos/o/r/pulls -f head=other -f base=main']) {
+        const answer = runHook(repo, command);
+        assert.equal(answer.permissionDecision, 'deny', command);
+        assert.match(answer.permissionDecisionReason, /other/, command);
+        assert.deepEqual(answer.ran, [], command);
+    }
+    assert.deepEqual(runHook(repo, 'gh pr create --head feature --fill').ran, ['old']);
+    forget(repo);
+    assert.deepEqual(runHook(repo, 'gh pr create --head o:feature --fill').ran, ['old']);
+    // The checkout of main makes a pull request of the branch feature: its commits are not there
+    const fromMain = runHook(repo, 'gh pr create --head feature --base main --fill', repo.main);
+    assert.equal(fromMain.permissionDecision, 'deny');
+});
+
+// gh apiでPRを作るとき、headが読めなければ（`--input`のファイル）、PRを止める。分からないときは止める側に倒す。
+test('the hook stops a pull request through gh api when it cannot read the head', () => {
+    const repo = repository();
+    const answer = runHook(repo, 'gh api repos/o/r/pulls --input body.json');
+    assert.equal(answer.permissionDecision, 'deny');
+    assert.match(answer.permissionDecisionReason, /head/);
+});
+
+// このリポジトリの名を挙げたPRを、gitでないフォルダーから作るときは、検証できないので止める（#88の見直し）。
+test('the hook stops a pull request of this repository made from a folder that is not a checkout', () => {
+    const repo = repository();
+    const notAGitFolder = join(repo.tmp, 'notes');
+    mkdirSync(notAGitFolder);
+    for (const command of ['gh pr create -R o/r --head feature --fill', 'gh api repos/o/r/pulls -f head=feature -f base=main']) {
+        const answer = runHook(repo, command, notAGitFolder);
+        assert.equal(answer.permissionDecision, 'deny', command);
+    }
+});
+
+// pushしていないコミットがあれば、PRを止める。検証したコミットと、PRに入るコミットが違ってしまうため。同じコマンドで先にpushするなら、通す。
+test('the hook stops the pull request when the branch has commits that are not pushed, unless the command pushes first', () => {
+    const repo = repository();
+    write(repo.branch, 'app.txt', 'three\n');
+    git(repo.branch, 'add', '-A');
+    git(repo.branch, 'commit', '-q', '-m', 'not pushed');
+
+    const answer = runHook(repo);
+    assert.equal(answer.permissionDecision, 'deny');
+    assert.match(answer.permissionDecisionReason, /push/);
+    assert.deepEqual(answer.ran, []);
+    assert.deepEqual(runHook(repo, 'git push && gh pr create --fill').ran, ['old']);
+
+    git(repo.branch, 'push', '-q');
+    forget(repo);
+    assert.deepEqual(runHook(repo).ran, ['old']);
+});
+
+// 名前を変えただけのファイルも、古い名前と新しい名前の両方で、ジョブを選ぶ。docs/へ移したファイルが、ジョブを選ばなくならないように（#88の見直し）。
+test('a file that was only moved picks the jobs by its old name and its new name', () => {
+    const repo = repository();
+    write(
+        repo.branch,
+        'scripts/checks.mjs',
+        stub(['old']).replace('export const jobsFor = files =>', "export const jobsFor = files => appendFileSync(process.env.RAN, files.join(' ') + '\\n') ??"),
+    );
+    commit(repo.branch, 'tell the files');
+    // A file of main, moved as it is: git would show only its new name
+    write(repo.main, 'README.md', 'a page of the app, long enough for git to see it moved\n'.repeat(5));
+    commit(repo.main, 'a readme');
+    git(repo.main, 'push', '-q', 'origin', 'main');
+    git(repo.branch, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main');
+    mkdirSync(join(repo.branch, 'docs'));
+    git(repo.branch, 'mv', 'README.md', 'docs/README.md');
+    commit(repo.branch, 'move the readme');
+    assert.match(git(repo.branch, 'diff', '--name-status', 'origin/main...HEAD'), /^R100\tREADME\.md\tdocs\/README\.md$/m);
+
+    const files = runHook(repo).ran[0].split(' ');
+    assert.ok(files.includes('README.md'), files.join(' '));
+    assert.ok(files.includes('docs/README.md'), files.join(' '));
 });

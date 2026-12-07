@@ -312,14 +312,35 @@ test('the log of the hook is named by the commit at HEAD, in the common folder o
     assert.equal(logFileFor(ROOT), join(common, 'flatmarkdown-verify', `${git('rev-parse', 'HEAD')}.log`));
 });
 
-// PRの前のフックが、Claude Codeの設定にあり、時間切れは、すべてのジョブを冷えた状態から回せる長さである。
-test('the hook before a pull request is set, with a timeout long enough for every job', () => {
-    const { hooks } = JSON.parse(read('.claude/settings.json'));
-    const entry = hooks.PreToolUse.find(h => h.matcher === 'Bash|PowerShell');
-    assert.ok(entry);
-    const hook = entry.hooks.find(h => h.type === 'command' && h.command.includes('.claude/hooks/verify-before-pr.mjs'));
-    assert.ok(hook);
-    assert.equal(hook.timeout, HOOK_TIMEOUT);
+// PRの前のフックが、Claude Codeの設定にそのままの形である。フックが落ちても時間切れでも、PRを止める（onFailure）。時間切れは、すべてのジョブを冷えた状態から回せる長さで、フックの持ち時間は、それより短い。
+// matcherの`Bash|PowerShell`は、文字と`|`だけなので、Claude Codeは正規表現ではなく、名前の一覧として、完全に一致するかで読む。
+test('the hook before a pull request is set as it is, blocks on a failure, and ends before its timeout', () => {
+    const settings = JSON.parse(read('.claude/settings.json'));
+    assert.deepEqual(Object.keys(settings), ['hooks']);
+    assert.deepEqual(Object.keys(settings.hooks), ['PreToolUse']);
+    assert.deepEqual(settings.hooks.PreToolUse, [
+        {
+            matcher: 'Bash|PowerShell',
+            hooks: [
+                {
+                    type: 'command',
+                    command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/verify-before-pr.mjs"',
+                    timeout: HOOK_TIMEOUT,
+                    onFailure: 'block',
+                    statusMessage: 'PRの前に、CIと同じ検証を回しています',
+                },
+            ],
+        },
+    ]);
+    const deadline = Number(read('.claude/hooks/verify-before-pr.mjs').match(/^const DEADLINE = Number\(process\.env\.FLATMARKDOWN_VERIFY_DEADLINE \|\| (\d+)\);$/m)?.[1]);
+    assert.equal(deadline, HOOK_TIMEOUT - 60);
+});
+
+// CIのジョブと段は、落ちても通ったことにならず、飛ばされない。`continue-on-error`も`if:`も書かない。
+test('no job or step of the CI goes on after a failure or is skipped by a condition', () => {
+    const ci = read('.github/workflows/ci.yml');
+    assert.doesNotMatch(ci, /continue-on-error/);
+    assert.doesNotMatch(ci, /^\s*(?:- )?if:/m);
 });
 
 // フックとその設定はgitに入る。ワークツリーと手元だけの設定は、gitに入らない。
