@@ -89,27 +89,30 @@ A step whose program is not there fails, and says what is missing and how to set
 
 Claude Code runs the hook `.claude/hooks/verify-before-pr.mjs` (set in `.claude/settings.json`) before a Bash or PowerShell command that makes a pull request: `gh pr create` or `gh pr new`, a POST to `.../pulls` or the mutation `createPullRequest` through `gh api`.
 It reads gh however it is written: with global flags (`gh -R o/r pr create`), a path or quotes (`/usr/bin/gh`, `"gh"`), words before it (`env`, `sudo`, `time`, `timeout`, `nohup`, `command`, `exec`, `!`), in `{ }`, `if`, `$( )` or backquotes, after a comment or a line continued with `\`.
-A command that may run gh in a way the hook cannot read through, such as `bash -c "..."`, `eval`, `xargs`, `find -exec`, a variable (`$c`), or an alias or extension of gh (`gh prc`), counts as one when the words of a pull request are in it.
-Words that are only written, in quotes, a here-document or a comment, count as nothing.
+A command that may run gh in a way the hook cannot read through, such as `bash -c "..."`, `eval`, `xargs`, `find -exec` or a variable (`$c`), counts as one when the words of a pull request (`pr create`, `pr new`, `createPullRequest`) are in what it runs: its own words and the here-documents it reads, or the whole command when it uses a variable.
+A command with a control letter (such as NUL) and the words of a pull request counts as one too.
+Words that are only written, in quotes, a here-document or a comment, count as nothing. So a commit message made with `"$(cat <<'EOF' ... EOF)"` that tells of `gh pr create` runs no check, even on a working tree with changes, and neither does `gh pr create --help`.
 The hook runs the jobs that the commits of the branch pick, and stops the pull request when a step fails:
 
 - A change of only `docs/` picks no job. A change of only `scripts/` and `.claude/` picks `guard`. Any other change, and a change of `scripts/checks.mjs` or `.github/workflows/ci.yml`, picks every job. A file that was moved counts by its old name and by its new name.
 - The checks run on the branch checked out, from the base of the command (`--base` or `-B` of that command only; `main` without it) to HEAD. So the hook stops a pull request when
   - the working tree has changes that are not committed,
-  - HEAD is not pushed, unless the same command runs `git push` first (the pull request gets the pushed commits, and the hook checks HEAD),
+  - HEAD is not pushed to the branch of the same name on origin (or to the upstream, when origin has no such branch), unless the same command first runs `git push` of this branch to origin (`git push`, `git push origin HEAD`, `git push -u origin <branch>`; not a dry run, `git -C`, another remote or another branch). The pull request gets the pushed commits, and the hook checks HEAD,
   - `--head` (or `head=` of `gh api`) names another branch, or `gh api` gives no head that the hook can read,
   - the command names this repository from a folder that is not a checkout of it.
 - The output of the steps goes to a log in `.git/flatmarkdown-verify/`; `node scripts/checks.mjs log` prints its path. A job that passed on a commit is not run again for it.
 - The newer of `main` and the branch is used for the files of the checks (`.claude/hooks/`, `.claude/settings.json`, `scripts/`). When `main` changed them after the branch left it, the hook stops until the branch takes `main` in.
-- A hook that fails or runs out of time stops the pull request too: the setting has `"onFailure": "block"` (Claude Code 2.1.295 or later), and the hook exits with 2 on any end but an answer. The hook stops its checks after 29 minutes, a minute before the timeout of 30 minutes. A step that still runs then is not stopped: watch the log, and stop it by hand.
+- A hook that fails or runs out of time stops the pull request too: the setting has `"onFailure": "block"` (Claude Code 2.1.295 or later), and the hook exits with 2 on any end but an answer. The hook stops its checks after 29 minutes, a minute before the timeout of 30 minutes. The step that runs then is stopped with what it started (cargo, rustc), and so it is when Claude Code stops the hook: each step runs in a process group of its own, which is stopped as a whole. On Windows, `taskkill /t` stops the tree of the step instead; this was not tried on Windows.
+- The hook is set to stop a command before it reads it. So a broken hook (an error of its reader, or an input that is not JSON) stops every Bash and PowerShell command, not only a pull request. That is meant: a broken hook must not let a pull request through. Mend the hook with Edit, which the hook does not stop, and the commands run again.
 
 The hook does not see a pull request made
 - by a script file that runs gh (`./make-pr.sh`), by a function or an alias of the shell, or by `Start-Process gh` of PowerShell,
+- by an alias of gh (`gh alias set`) or an extension of gh. The hook reads only `gh pr create`, `gh pr new` and `gh api`, and lets any other word after gh pass: the commands of gh change with its releases, so a list of them would run every job before a command of a newer gh, and an alias may stand for any words. No alias of gh is used for this repository,
 - by another program than gh: `curl` or another client of the API, `hub`, the web page of GitHub,
 - by a Claude Code session that started before the hook was on its checkout, or with `disableAllHooks` or `--settings '{"disableAllHooks": true}'`.
 The CI checks such a pull request after it is made.
 
-The `rust` job took about 100 seconds from a cold build on a Linux PC, and `guard` about 5 seconds (2026-12-08). The hook may run for 30 minutes, for slower machines and the first build of the coverage.
+The `rust` job took about 100 seconds from a cold build on a Linux PC, and `guard` about 20 seconds (2026-12-08). The hook may run for 30 minutes, for slower machines and the first build of the coverage.
 
 `scripts/verification.test.mjs` guards the checks: the floor of the coverage, the crates it measures, the checks of each job and their order, the folders that pick no job, that the CI and the hook use the same list, that no job or step of the CI has `continue-on-error` or `if:`, and the setting of the hook as it is (no `disableAllHooks`, `onFailure`, the timeout). A change that lowers them fails there, and needs the consent of the developer.
 
