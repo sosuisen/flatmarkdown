@@ -694,12 +694,30 @@ export function namesGh(command) {
     return [command.replace(/["'\\]/g, ''), command.replace(/["'\\]/g, ' ')].some(text => GH_WORD.test(text));
 }
 
+// Reads the input of the hook, and the command in it with `read`. Gives `{ input, found }`, with what
+// `read` gives, or `{ exit, error }` when the command cannot be read: 2 to stop it, 0 to let it pass.
+// A pull request needs gh, so an error of the reader stops only a command with the word gh: it must
+// not stop `git status` in every session. Without a command to look at (not JSON, no command, not a
+// text), the hook cannot tell, and stops (the developer decided, 2026-12-08, #92)
+export function readInput(raw, read) {
+    let command;
+    try {
+        const input = JSON.parse(raw);
+        command = input?.tool_input?.command;
+        if (typeof command !== 'string') throw new TypeError('the input has no command as a text');
+        return { input, found: read(command) };
+    } catch (error) {
+        return { exit: typeof command === 'string' && !namesGh(command) ? 0 : 2, error };
+    }
+}
+
 // --- The checks ---
 
 const lf = s => s.replace(/\r\n/g, '\n').trim();
 
-// Checks the pull request that the command of the input on stdin makes, if any, and answers
-export async function main() {
+// Checks the pull request that the command of the input on stdin makes, if any, and answers. `read`
+// reads the command (`pullRequestOf`); the tests give one that throws
+export async function main({ read = pullRequestOf } = {}) {
     // Claude Code takes only exit code 2 as a "no" from a hook that gives no answer. An answer exits
     // with 0 (`answer`); any other end becomes 2
     process.on('exit', code => {
@@ -715,8 +733,13 @@ export async function main() {
     // that this code is older than main
     const running = lf(readFileSync(fileURLToPath(import.meta.url), 'utf8'));
 
-    const input = JSON.parse(readFileSync(0, 'utf8'));
-    const found = pullRequestOf(input.tool_input?.command ?? '');
+    const given = readInput(readFileSync(0, 'utf8'), read);
+    if (given.exit === 0) process.exit(0);
+    if (given.exit === 2) {
+        process.stderr.write(`PRの前のフックが、ghを使うかもしれないコマンドを読めませんでした。PRかもしれないので止めます。フックを直すか、ghのない形で打ってください。\n${given.error?.stack ?? given.error}\n`);
+        process.exit(2);
+    }
+    const { input, found } = given;
     if (found === undefined) process.exit(0);
     const { parts, made, pr } = found;
 

@@ -237,8 +237,8 @@ test('the hook of the branch runs when the branch changed it', () => {
     const repo = repository();
     const hook = readFileSync(join(repo.branch, HOOK), 'utf8');
     const marked = hook.replace(
-        "const input = JSON.parse(readFileSync(0, 'utf8'));",
-        "const input = JSON.parse(readFileSync(0, 'utf8'));\nappendFileSync(process.env.RAN, 'branch hook\\n');",
+        "const given = readInput(readFileSync(0, 'utf8'), read);",
+        "const given = readInput(readFileSync(0, 'utf8'), read);\nappendFileSync(process.env.RAN, 'branch hook\\n');",
     );
     assert.notEqual(marked, hook);
     write(repo.branch, HOOK, marked);
@@ -269,8 +269,8 @@ test('the hook stops when it started from a file older than main, even if the fi
     // starts. A function gives the text as it is: in a string, `$` and the mark after it would be
     // read as a pattern of the replacement
     const older = onMain.replace(
-        "const input = JSON.parse(readFileSync(0, 'utf8'));",
-        () => `const input = JSON.parse(readFileSync(0, 'utf8'));\nwriteFileSync(fileURLToPath(import.meta.url), ${JSON.stringify(onMain)});`,
+        "const given = readInput(readFileSync(0, 'utf8'), read);",
+        () => `const given = readInput(readFileSync(0, 'utf8'), read);\nwriteFileSync(fileURLToPath(import.meta.url), ${JSON.stringify(onMain)});`,
     );
     assert.notEqual(older, onMain);
     write(repo.main, HOOK, older);
