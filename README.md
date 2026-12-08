@@ -171,6 +171,37 @@ For a test in `src/`, the full name starts with the path of its module, as `carg
 The corpus grows by megabytes a minute, so git ignores every `__fuzz__/`, in `src/` too (see `.gitignore`).
 When the fuzzer finds a failing input, add it as an example test.
 
+#### Fuzzing on `main`
+
+The workflow `.github/workflows/fuzz.yml` fuzzes every property with cargo-bolero, a minute each, when a commit that changes code reaches `main`: the files under `src/` and `tests/` of the crates, a `Cargo.toml`, `Cargo.lock`, `scripts/fuzz.mjs` and the workflow itself.
+It can also be started by hand (Actions → Fuzz → Run workflow).
+It does not run on a pull request and on a schedule, and it is not a required check: a failure does not stop a merge, and shows as a failed run of Fuzz on `main`.
+
+`scripts/fuzz.mjs` lists the targets with `cargo bolero list`, so a new property is fuzzed with no change to the workflow.
+It splits them into three shares, one for each job, and fuzzes the targets of a share one after another.
+An empty list, or a share with no target, fails.
+The jobs take about 15 minutes each.
+Run the same on your machine (each share takes about 10 minutes, and the first build about a minute):
+
+```sh
+node scripts/fuzz.mjs list                # the targets
+node scripts/fuzz.mjs run 1/3             # the first of three shares, a minute each target
+node scripts/fuzz.mjs run 2/3 -T 10s      # shorter
+```
+
+It uses `cargo +nightly`; set `FUZZ_TOOLCHAIN` to use another toolchain, as the workflow does with the nightly of a fixed date.
+
+The corpus (`__fuzz__/<test>/corpus/`) is kept in the cache of GitHub Actions, and the next run goes on from it.
+GitHub removes a cache that is not used for 7 days; the fuzzing then starts from nothing.
+The memory limit of libFuzzer is left at its default, 2048 MB.
+
+When a target fails (a panic, a timeout, or out of memory), the job fails after the other targets of its share have run, and the input is kept as an artifact of the run, `fuzz-crashes-<share>`.
+To make it an example test:
+
+1. Download the artifact, and put the file in `__fuzz__/<test>/crashes/` next to the test, as in the artifact.
+2. Run the test: `cargo test -p <package> --test <file> <test>`. It runs the saved inputs, fails on the input, and prints the value that the test was given.
+3. Write an example test with that value, fix the code, and remove the file.
+
 ### Coverage and mutation testing
 
 Setup, once:
