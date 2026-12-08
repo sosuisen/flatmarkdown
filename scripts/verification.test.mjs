@@ -428,7 +428,7 @@ test('the log of the hook is named by the commit at HEAD, in the common folder o
     assert.equal(logFileFor(ROOT), join(common, 'flatmarkdown-verify', `${git('rev-parse', 'HEAD')}.log`));
 });
 
-// PRの前のフックが、Claude Codeの設定にそのままの形である。フックが落ちても時間切れでも、PRを止める（onFailure）。時間切れは、すべてのジョブを冷えた状態から回せる長さで、フックの持ち時間は、それより短い。
+// PRの前のフックが、Claude Codeの設定にそのままの形である。フックが落ちても時間切れでも、PRを止める（onFailure）。コマンドを読む部分の例外で、ghの語のないコマンドを通すのは、フックが答えて（終了コード0）通すときだけで、落ちたフックを通すのではない（#92）。時間切れは、すべてのジョブを冷えた状態から回せる長さで、フックの持ち時間は、それより短い。
 // matcherの`Bash|PowerShell`は、文字と`|`だけなので、Claude Codeは正規表現ではなく、名前の一覧として、完全に一致するかで読む。
 test('the hook before a pull request is set as it is, blocks on a failure, and ends before its timeout', () => {
     const settings = JSON.parse(read('.claude/settings.json'));

@@ -32,10 +32,11 @@
 //   promise that never settles. A check that runs past DEADLINE is stopped with a "deny", before the
 //   timeout of the setting, for a Claude Code too old to read `onFailure`. The programs of its steps
 //   end with the hook (scripts/checks.mjs).
-// - The handlers of the end are set before the command is read: an error of this reader, or an
-//   input that is not JSON, stops every command of Bash, not only a pull request. That is meant: a
-//   broken hook must not let a pull request through. Mending the hook (Edit is not stopped) brings
-//   the commands back.
+// - The handlers of the end are set before the command is read. An error of this reader stops a
+//   command only when it has the word gh (`namesGh`): a pull request needs gh, and a broken reader
+//   must not stop `git status` in every session (#92). An input with no command to look at (not
+//   JSON, no command as a text) stops every command of Bash. Mending the hook (Edit is not
+//   stopped) brings the commands back.
 // - The newer of main and the branch is used, for every file of the checks (VERIFICATION).
 //   Claude Code runs this script from the checkout where it started, which must be on main. So a
 //   branch made before the hook still gets it. When main changed a file of the checks after the
