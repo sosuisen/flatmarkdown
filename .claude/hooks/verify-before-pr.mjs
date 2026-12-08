@@ -692,9 +692,10 @@ const GH_WORD = /(?:^|[^\w-])gh(?:[^\w-]|$)/i;
 // wrongly stops one command, a gh missed lets a pull request through unchecked. Still missed: gh
 // held in a variable, written as `$'\x67h'` or a glob (`/usr/bin/g?`), and what README.md lists
 export function namesGh(command) {
-    // A backslash at the end of a line joins the lines, as the shell does: `g\<newline>h`
+    // Both with the lines joined and without: bash joins a line that ends with a backslash
+    // (`g\<newline>h`), and PowerShell does not, so gh on the next line runs there
     const joined = command.replace(/\\\r?\n/g, '');
-    return [joined.replace(/["'\\]/g, ''), joined.replace(/["'\\]/g, ' ')].some(text => GH_WORD.test(text));
+    return [command, joined].flatMap(t => [t.replace(/["'\\]/g, ''), t.replace(/["'\\]/g, ' ')]).some(text => GH_WORD.test(text));
 }
 
 // Reads the input of the hook, and the command in it with `read`. Gives `{ input, found }`, with what
