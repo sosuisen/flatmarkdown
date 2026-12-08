@@ -328,6 +328,28 @@ mod tests {
         assert_eq!(m.level, 3);
     }
 
+    // @の数が、そのままレベルになる。1個はレベル1、u32::MAX個はレベルu32::MAXである。
+    #[test]
+    fn level_is_the_number_of_ats_up_to_u32_max() {
+        assert_eq!(level_of(1), Some(1));
+        assert_eq!(level_of(3), Some(3));
+        assert_eq!(level_of(usize::try_from(u32::MAX).unwrap()), Some(u32::MAX));
+    }
+
+    // @が1個もなければ、レベルはない。その行はメタデータ行ではない。
+    #[test]
+    fn no_ats_give_no_level() {
+        assert_eq!(level_of(0), None);
+    }
+
+    // @がu32::MAX個を超えれば、レベルはない。その行はメタデータ行ではなく、本文に残る。
+    // usizeが32ビットの機械では、u32::MAX個を超える数を作れない。
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn more_ats_than_u32_max_give_no_level() {
+        assert_eq!(level_of(usize::try_from(u32::MAX).unwrap() + 1), None);
+    }
+
     // @のあとにIDを書ける。
     #[test]
     fn metadata_with_id() {
