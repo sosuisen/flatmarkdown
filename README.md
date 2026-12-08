@@ -180,8 +180,8 @@ It does not run on a pull request and on a schedule, and it is not a required ch
 `scripts/fuzz.mjs` lists the targets with `cargo bolero list`, so a new property is fuzzed with no change to the workflow.
 It splits them into three shares, one for each job, and fuzzes the targets of a share one after another.
 An empty list, or a share with no target, fails.
-The jobs take about 15 minutes each.
-Run the same on your machine (each share takes about 10 minutes, and the first build about a minute):
+Each job took about 13 minutes on GitHub Actions (2026-12-08): 10 minutes of fuzzing, and the rest to set up and build.
+Run the same on your machine (a share takes about 11 minutes, with the first build of each crate):
 
 ```sh
 node scripts/fuzz.mjs list                # the targets
