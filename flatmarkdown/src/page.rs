@@ -139,6 +139,9 @@ fn body_text(lines: &[&str], start: usize, end: usize) -> String {
     while s <= e && is_blank(lines[s]) {
         s += 1;
     }
+    // `e >= s` would do the same. After the loop above, `lines[s]` is not blank when `s <= e`, so
+    // at `e == s` this loop stops either way. cargo-mutants skips the mutant to `>=` as
+    // equivalent (#89)
     while e > s && is_blank(lines[e]) {
         e -= 1;
     }
@@ -266,6 +269,10 @@ pub(crate) fn split_page(input: &str) -> (Option<String>, Vec<ItemText>) {
             continue;
         }
 
+        // `start == end` is always true for a metadata line. The line starts with `<!--` and ends
+        // with `-->`, and an HTML block that starts with `<!--` ends at the first line with `-->`,
+        // so the block is that line alone. The guard stays as it reads; cargo-mutants skips its
+        // mutant to `true` as equivalent (#89)
         let meta = match &data.value {
             NodeValue::HtmlBlock(_) if start == end => parse_metadata_line(lines[start]),
             _ => None,

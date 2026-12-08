@@ -270,6 +270,7 @@ macOS and Windows have no such cap; there, run few mutants at a time and watch t
 
 git ignores `mutants.out/`. A run of one file or of the changed code writes its result there, and `mutants.out/missed.txt` lists the mutants no test caught. Such a run first moves the last `mutants.out/`, with the results of the shards in it, to `mutants.out.old/`.
 A missed mutant is either removed with its code, or caught by a new or a stronger test.
+An equivalent mutant, one that changes no result, is skipped by name in `exclude_re` of `.cargo/mutants.toml`, with the reason why it is equivalent; a new one needs the consent of the developer, and `scripts/verification.test.mjs` fails when the list changes.
 `.cargo/mutants.toml` holds the settings: every mutant runs the tests of the whole workspace, and `flatmarkdown-ast2html-wasm` is skipped, as `cargo cov` skips it.
 cargo-mutants stops a mutant's tests after 20 seconds, its least timeout; the tests take about 7 seconds.
 

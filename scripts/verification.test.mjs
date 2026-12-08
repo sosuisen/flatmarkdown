@@ -209,6 +209,46 @@ test('the coverage fails under the floor and measures every crate but the wasm o
     assert.deepEqual(members().filter(m => !measured.includes(m)), NOT_MEASURED);
 });
 
+// The strings of an array of .cargo/mutants.toml, written as literal strings ('...'), one a line.
+// Lines of comments are left out
+const mutantsArray = (toml, key) => {
+    const block = toml.match(new RegExp(`^${key} = \\[\\n([\\s\\S]*?)^\\]`, 'm'));
+    assert.ok(block, `${key} is an array of one string a line in .cargo/mutants.toml`);
+    return block[1]
+        .split('\n')
+        .filter(line => line.trim() && !line.trim().startsWith('#'))
+        .map(line => line.trim().match(/^'([^']*)',$/)[1]);
+};
+
+// The keys of .cargo/mutants.toml, with or without spaces, an indent, or quotes.
+// A table (`[x]`) or a dotted key (`a.b = ...`) needs no look: cargo-mutants fails on a key that it
+// does not know
+const mutantsKeys = toml => [...toml.matchAll(/^\s*["']?(\w+)["']?\s*=/gm)].map(m => m[1]);
+
+// .cargo/mutants.toml のキーは、TOMLが許すどの書き方でも読み取れる。空白のない形、字下げした形、引用符つきの形である。
+test('the keys of the mutants settings are read in every form that TOML allows', () => {
+    assert.deepEqual(mutantsKeys("examine_re=['in body_text']\n"), ['examine_re']);
+    assert.deepEqual(mutantsKeys("  examine_re = ['in body_text']\n"), ['examine_re']);
+    assert.deepEqual(mutantsKeys('"examine_re" = [\'in body_text\']\n'), ['examine_re']);
+    assert.deepEqual(mutantsKeys("'examine_re' = ['in body_text']\n"), ['examine_re']);
+});
+
+// The mutants that cargo-mutants skips by name: equivalent ones, which no test can catch. The
+// developer agreed to each of them (#89)
+const EQUIVALENT_MUTANTS = [
+    '^flatmarkdown/src/blocks\\.rs:\\d+:\\d+: replace match guard alert\\.multiline with true in open_blocks$',
+    '^flatmarkdown/src/page\\.rs:\\d+:\\d+: replace match guard start == end with true in split_page$',
+    '^flatmarkdown/src/page\\.rs:\\d+:13: replace > with >= in body_text$',
+];
+
+// ミューテーションテストが外すのは、wasmのクレートと、開発者が了解した等価な変異3つだけである。ほかの設定で変異を減らすこともしない（#89）。
+test('the mutation test skips only the wasm crate and the three equivalent mutants', () => {
+    const toml = read('.cargo/mutants.toml');
+    assert.deepEqual(mutantsKeys(toml).sort(), ['exclude_globs', 'exclude_re', 'test_workspace', 'timeout_multiplier']);
+    assert.match(toml, /^exclude_globs = \["flatmarkdown-ast2html-wasm\/\*\*"\]$/m);
+    assert.deepEqual(mutantsArray(toml, 'exclude_re'), EQUIVALENT_MUTANTS);
+});
+
 // `cargo cov`の別名は、配列でなく文字列で書く。cargoは上のフォルダーの`.cargo/config.toml`も読み、配列の値をつなぐ。ワークツリー（`.claude/worktrees/`）はチェックアウトの中にあるので、配列だと`llvm-cov`が二重になり、`cargo cov`が落ちる（#88）。
 test('the cov alias is one string, so that a checkout inside another checkout does not join it twice', () => {
     const config = read('.cargo/config.toml');
