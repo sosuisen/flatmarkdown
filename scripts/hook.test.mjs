@@ -639,6 +639,35 @@ test('the word gh is found with a folder, .exe, capitals, or quotes and backslas
     for (const command of notNamed) assert.equal(namesGh(command), false, command);
 });
 
+// Runs the hook of this checkout as a process on `input`. `read`, the text of a function, takes the
+// place of its reader of the command when it is given
+function runMain(input, read) {
+    const url = JSON.stringify(`${pathToFileURL(join(ROOT, HOOK)).href}?module`);
+    const script = `const { main } = await import(${url}); await main(${read ? `{ read: ${read} }` : ''});`;
+    return spawnSync(process.execPath, ['--input-type=module', '-e', script], { input, encoding: 'utf8', timeout: 60000 });
+}
+
+// コマンドを読む部分が例外を出したときは、コマンドに語としてのghがあれば止め（終了コード2）、なければ何も答えずに通す（終了コード0）。読み方の不具合で、PRと関係のないコマンドまで、すべてのセッションで止めないためである。PRを作るにはghが要る。コマンドの文字が取れない（JSONでない、commandがない、文字列でない）ときは、止める（開発者が決めた、2026-12-08、#92）。
+test('when the reader throws, the hook stops a command with the word gh and lets any other pass, and it stops when it has no command to look at', () => {
+    const throws = "() => { throw new Error('the reader broke'); }";
+    const of = command => JSON.stringify({ tool_input: { command }, cwd: ROOT });
+    for (const command of ['git status', 'cat ghost.txt | grep --high']) {
+        const r = runMain(of(command), throws);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+        assert.equal(r.stdout.trim(), '', command);
+    }
+    for (const command of ['gh pr list', '/usr/bin/g"h" pr create']) {
+        const r = runMain(of(command), throws);
+        assert.equal(r.status, 2, `${command}: ${r.stdout}`);
+        assert.match(r.stderr, /the reader broke/, command);
+    }
+    // The hook as Claude Code runs it
+    for (const input of ['not json', '{"tool_input": {"command": "git status"', 'null', JSON.stringify({ tool_input: {} }), of(['git', 'status'])]) {
+        const r = spawnSync(process.execPath, [join(ROOT, HOOK)], { input, encoding: 'utf8', timeout: 60000 });
+        assert.equal(r.status, 2, `${input}: ${r.stdout}`);
+    }
+});
+
 // 回り続けるジョブは、フックの持ち時間（設定の時間切れより短い）で止め、PRを止める。古いClaude Codeは、設定の`onFailure`を読まないため。
 test('the hook stops the pull request when a check runs past its deadline', () => {
     const repo = repository();
