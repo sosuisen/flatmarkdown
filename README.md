@@ -117,7 +117,7 @@ The CI checks such a pull request after it is made.
 
 The `rust` job took about 100 seconds from a cold build on a Linux PC, and `guard` about 20 seconds (2026-12-08). The hook may run for 30 minutes, for slower machines and the first build of the coverage.
 
-`scripts/verification.test.mjs` guards the checks: the floor of the coverage, the crates it measures, the checks of each job and their order, the folders that pick no job, that the CI and the hook use the same list, that no job or step of the CI has `continue-on-error` or `if:`, and the setting of the hook as it is (no `disableAllHooks`, `onFailure`, the timeout). A change that lowers them fails there, and needs the consent of the developer.
+`scripts/verification.test.mjs` guards the checks: the floor of the coverage, the crates it measures, the checks of each job and their order, the folders that pick no job, that the CI and the hook use the same list, that no job or step of the CI has `continue-on-error` or `if:`, the setting of the hook as it is (no `disableAllHooks`, `onFailure`, the timeout), and the rules of the fuzzing (see "Fuzzing on `main`": not on a pull request or a schedule, three jobs, a minute each target, no list written by hand, the memory limit of libFuzzer). A change that lowers them fails there, and needs the consent of the developer.
 
 Clippy warnings do not fail the build.
 Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsafe_code`, `unused_must_use`, `dbg_macro`, `todo`, and `unimplemented`.
