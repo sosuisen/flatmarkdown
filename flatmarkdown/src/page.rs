@@ -10,7 +10,7 @@ use flatmarkdown_ast::{Item, Page};
 /// Item metadata parsed from a `<!-- @@ ID key="value" -->` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ItemMetadata {
-    level: usize,
+    level: u32,
     id: Option<String>,
     properties: Vec<(String, String)>,
 }
@@ -72,21 +72,25 @@ fn parse_property(chars: &[char], pos: usize) -> Option<((String, String), usize
     Some(((key, value), i + 1))
 }
 
+/// The level of a metadata line with `count` `@` characters, or `None` when the line has no
+/// `@` or more than `u32::MAX` of them. Such a line is not a metadata line and stays in the
+/// body: a level that does not fit is not cut down to one that does (#83).
+fn level_of(count: usize) -> Option<u32> {
+    u32::try_from(count).ok().filter(|&level| level >= 1)
+}
+
 /// Parses a single-line metadata comment `<!-- @@ ID key="value" -->`.
 /// Returns `None` for anything that does not follow the metadata syntax exactly,
 /// because such comments must stay in the body.
 fn parse_metadata_line(line: &str) -> Option<ItemMetadata> {
     // Trailing whitespace is invisible in an editor, so it does not invalidate the line.
-    let inner = line
-        .trim_end()
-        .strip_prefix("<!-- @")?
-        .strip_suffix("-->")?;
+    let inner = line.trim_end().strip_prefix("<!-- ")?.strip_suffix("-->")?;
     // One or more spaces stand before `-->`. How many does not matter, as between the elements.
     let inner = inner.strip_suffix(' ')?.trim_end_matches(' ');
     let chars: Vec<char> = inner.chars().collect();
-    let extra_ats = chars.iter().take_while(|&&c| c == '@').count();
-    let level = 1 + extra_ats;
-    let mut i = extra_ats;
+    let ats = chars.iter().take_while(|&&c| c == '@').count();
+    let level = level_of(ats)?;
+    let mut i = ats;
     let mut id = None;
     let mut properties = Vec::new();
     let mut first = true;
@@ -153,7 +157,7 @@ fn item(meta: Option<ItemMetadata>, body: String, opts: &BodyOptions) -> Item {
     });
     let ast = parse_body_with(&body, opts);
     Item {
-        level: meta.level as u32,
+        level: meta.level,
         id: meta.id,
         properties: meta.properties.into_iter().collect(),
         body,
