@@ -614,6 +614,31 @@ export const runJob = () => new Promise(() => {});
     assert.match(stuck.stderr, /PR/);
 });
 
+// The functions of the hook of this checkout, loaded without running it
+const hook = () => import(`${pathToFileURL(join(ROOT, HOOK)).href}?module`);
+
+// コマンドを読めないときに止めるかを決める「語としてのgh」は、パスや.exeの付いた形、大文字、引用符や`\`で崩した形も、ghとして見る。迷う形は止める側に倒す。ほかの語の一部（ghost、high、--weight）は、ghとして見ない（#92）。
+test('the word gh is found with a folder, .exe, capitals, or quotes and backslashes in it, and not inside another word', async () => {
+    const { namesGh } = await hook();
+    const named = [
+        'gh pr create',
+        'git push && gh pr list',
+        '/usr/bin/gh pr create',
+        'gh.exe pr create',
+        'C:\\bin\\gh.exe pr create',
+        'GH pr create',
+        '"gh" pr create',
+        '\\gh pr create',
+        'g"h" pr create',
+        "g'h' pr create",
+        'g\\h pr create',
+        'echo x;gh',
+    ];
+    const notNamed = ['', 'git status', 'ghost', 'echo high', 'cargo run -- --weight 2', 'sigh-gh', 'gh-x', 'gh_x'];
+    for (const command of named) assert.equal(namesGh(command), true, command);
+    for (const command of notNamed) assert.equal(namesGh(command), false, command);
+});
+
 // 回り続けるジョブは、フックの持ち時間（設定の時間切れより短い）で止め、PRを止める。古いClaude Codeは、設定の`onFailure`を読まないため。
 test('the hook stops the pull request when a check runs past its deadline', () => {
     const repo = repository();
