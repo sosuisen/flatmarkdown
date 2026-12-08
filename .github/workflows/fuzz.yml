@@ -21,6 +21,12 @@ on:
 permissions:
   contents: read
 
+# A push to main while a run fuzzes waits for it. Cancelling it would lose the corpus of that run,
+# which is saved at its end
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+
 env:
   # The nightly of a fixed date, so that a run does not change with the nightly of the day.
   # scripts/fuzz.mjs runs `cargo +$FUZZ_TOOLCHAIN bolero`
