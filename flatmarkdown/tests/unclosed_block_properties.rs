@@ -14,7 +14,7 @@
 mod common;
 
 use bolero::{TypeGenerator, check};
-use common::Body;
+use common::{Body, lf_place, with_lf};
 use flatmarkdown::{close_blocks, has_unclosed_block, split_body};
 
 /// A place to split a body at, counted in characters as `split_body` counts it.
@@ -41,10 +41,11 @@ fn closing_leaves_no_block_open(body: &str) {
     assert!(!has_unclosed_block(&closed), "{body:?} gave {closed:?}");
 }
 
-/// A body that ends inside no block comes back from `close_blocks` as it is.
+/// A body that ends inside no block comes back from `close_blocks` as it is, with its line
+/// breaks as LF.
 fn closing_keeps_a_closed_body(body: &str) {
     if !has_unclosed_block(body) {
-        assert_eq!(close_blocks(body), body);
+        assert_eq!(close_blocks(body), with_lf(body));
     }
 }
 
@@ -78,7 +79,7 @@ fn closing_leaves_no_block_open_in_any_text() {
         .for_each(|body| closing_leaves_no_block_open(body));
 }
 
-// ブロックを開く行と閉じる行でできた本文のうち、閉じている本文は、close_blocksを通してもそのまま返る。
+// ブロックを開く行と閉じる行でできた本文のうち、閉じている本文は、close_blocksを通しても、改行がLFになるだけで、そのまま返る。
 #[test]
 fn closing_keeps_a_closed_body_of_block_lines() {
     check!()
@@ -86,7 +87,7 @@ fn closing_keeps_a_closed_body_of_block_lines() {
         .for_each(|body| closing_keeps_a_closed_body(&body.text()));
 }
 
-// どの文字列も、閉じていれば、close_blocksを通してもそのまま返る。
+// どの文字列も、閉じていれば、close_blocksを通しても、改行がLFになるだけで、そのまま返る。
 #[test]
 fn closing_keeps_any_closed_text() {
     check!()
@@ -125,4 +126,39 @@ fn both_parts_of_any_text_are_closed_wherever_it_is_split() {
     check!()
         .with_type::<(String, At)>()
         .for_each(|(body, at)| both_parts_of_a_split_are_closed(body, at.place(body)));
+}
+
+// 改行が混ざった本文を分けた結果は、改行をLFにした本文を、同じ所で分けた結果と同じである。CRLFのCRとLFの間の位置は、改行の後ろの位置になる（#81）。
+#[test]
+fn a_body_is_split_as_the_same_body_with_line_feeds_at_the_same_place() {
+    check!().with_type::<(Body, At)>().for_each(|(body, at)| {
+        let text = body.text();
+        let at = at.place(&text);
+        assert_eq!(
+            split_body(&text, at),
+            split_body(&with_lf(&text), lf_place(&text, at)),
+            "{text:?} at {at}"
+        );
+    });
+}
+
+// 改行が混ざった本文を、ブロックの外のどの位置で分けても、2つの部分をつなぐと、改行をLFにした本文になる（#81）。
+#[test]
+fn the_parts_of_a_body_split_outside_its_blocks_make_the_body_with_line_feeds() {
+    check!().with_type::<(Body, At)>().for_each(|(body, at)| {
+        let text = body.text();
+        let at = at.place(&text);
+        let lf = with_lf(&text);
+        let cut = lf
+            .char_indices()
+            .nth(lf_place(&text, at))
+            .map_or(lf.len(), |(i, _)| i);
+        let (head, tail) = lf.split_at(cut);
+        // Inside a block, the parts get closing and opening lines
+        if has_unclosed_block(head) || has_unclosed_block(tail) {
+            return;
+        }
+        let (before, after) = split_body(&text, at);
+        assert_eq!(before + &after, lf, "{text:?} at {at}");
+    });
 }

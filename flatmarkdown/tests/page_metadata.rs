@@ -15,7 +15,7 @@ fn page_items_with_metadata() {
     assert_eq!(items[1]["body"], "Plain paragraph");
 }
 
-// CRだけの改行も、LFと同じく行を分ける。メタデータ行は前の項目の本文に入らず、次のブロックに付く。Markdownのパーサーが、CRだけでも行を分けるためである。
+// CRだけの改行も、LFと同じく行を分ける。メタデータ行は前の項目の本文に入らず、次のブロックに付く。どの改行も、読む前にLFにするためである（#81）。
 #[test]
 fn a_lone_carriage_return_ends_a_line_of_a_page() {
     let page = parse_page("<!-- @ -->\na\rb\r\r<!-- @@ x=\"1\" -->\rnext\r");
@@ -41,14 +41,14 @@ fn item(level: u32, k: &str, body: &str) -> (u32, Option<String>, String) {
     (level, Some(k.to_string()), body.to_string())
 }
 
-// front matterの中のCRだけの改行は、行を分けない。Markdownのパーサーが、front matterの行をLFだけで数えるためである。後ろの項目は、メタデータ行のとおりに読まれる。
+// front matterの中のCRだけの改行も、LFになって行を分ける。後ろの項目は、メタデータ行のとおりに読まれる（#81）。
 #[test]
 fn a_lone_carriage_return_in_front_matter_does_not_move_the_items_after_it() {
     let page = "---\ntitle: x\ry\n---\n\n<!-- @ k=\"1\" -->\nP\n\n<!-- @@ k=\"2\" -->\nQ\n";
     assert_eq!(items(page), [item(1, "1", "P"), item(2, "2", "Q")]);
     assert_eq!(
         parse_page(page).front_matter.as_deref(),
-        Some("---\ntitle: x\ry\n---\n\n")
+        Some("---\ntitle: x\ny\n---\n\n")
     );
 
     let page = "---\na\rb\rc\n---\n\n<!-- @ k=\"1\" -->\n```\ncode\n```\n\n<!-- @ k=\"2\" -->\nQ\n";
@@ -71,11 +71,20 @@ fn front_matter_with_a_lone_carriage_return_keeps_the_items_in_any_form() {
     }
 }
 
-// 終わりの`---`の後ろがCRだけの改行なら、front matterではない。そのときも、後ろの項目はメタデータ行のとおりに読まれる。
+// CRLFの`---`の行のすぐ後ろが`---`の行のページは、LFだけで書いた同じページと同じく、front matterのない、2つの項目に読まれる。CRだけの改行を足した生成器が作った形である（#81）。
 #[test]
-fn front_matter_closed_by_a_lone_carriage_return_is_no_front_matter() {
-    let page = parse_page("---\na\n---\r<!-- @ k=\"1\" -->\rP\r");
+fn two_dashes_lines_with_crlf_are_read_as_with_line_feeds() {
+    let page = parse_page("---\r\n---\n");
+    assert_eq!(page, parse_page("---\n---\n"));
     assert_eq!(page.front_matter, None);
+    assert_eq!(page.items.len(), 2);
+}
+
+// 終わりの`---`の後ろがCRだけの改行でも、LFと同じくfront matterを閉じる。後ろの項目は、メタデータ行のとおりに読まれる（#81）。
+#[test]
+fn front_matter_closed_by_a_lone_carriage_return_is_front_matter() {
+    let page = parse_page("---\na\n---\r<!-- @ k=\"1\" -->\rP\r");
+    assert_eq!(page.front_matter.as_deref(), Some("---\na\n---\n"));
     let last = page.items.last().unwrap();
     assert_eq!(
         (
@@ -85,4 +94,20 @@ fn front_matter_closed_by_a_lone_carriage_return_is_no_front_matter() {
         ),
         (1, Some("1"), "P")
     );
+}
+
+// LFで閉じたfront matterの後ろの項目に、CRLFで終わる`---`の行があっても、front matterはそこまで伸びず、項目は消えない。同じページをLFにしたものと同じに読まれる（#81）。
+#[test]
+fn a_late_dashes_line_with_crlf_does_not_end_the_front_matter() {
+    let page = "---\na\n---\n<!-- @ k=\"1\" -->\nb\n\n<!-- @ k=\"2\" -->\n---\r\nc\n";
+    assert_eq!(items(page)[0], item(1, "1", "b"));
+    assert_eq!(parse_page(page), parse_page(&page.replace("\r\n", "\n")));
+}
+
+// CRだけの改行のページは、同じページをLFにしたものと同じ項目に読まれる。脚注の定義の続きの行は、定義から外れない（#81）。
+#[test]
+fn a_page_of_lone_carriage_returns_is_read_as_the_same_page_with_line_feeds() {
+    let cr = "<!-- @ -->\r\r\r    x\r\r\r\r\r\r\r\r\r\r[^1]: n\r\r    x\r<!-- @@ -->\rZ\r";
+    let lf = cr.replace('\r', "\n");
+    assert_eq!(parse_page(cr), parse_page(&lf));
 }

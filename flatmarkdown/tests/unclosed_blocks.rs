@@ -51,7 +51,7 @@ fn an_opening_line_anywhere_in_the_body_is_found() {
     )));
 }
 
-// CRだけの改行も、行を分ける。CRだけで行を分けた本文も、閉じていれば閉じている。性質テストが見つけた入力である（#59）。
+// CRだけの改行も、行を分ける。CRだけで行を分けた本文も、閉じていれば閉じている。返す本文の改行はLFになる。性質テストが見つけた入力である（#59、#81）。
 #[test]
 fn a_lone_carriage_return_ends_a_line_of_a_body() {
     assert!(!has_unclosed_block("a\rb"));
@@ -59,15 +59,27 @@ fn a_lone_carriage_return_ends_a_line_of_a_body() {
     assert!(has_unclosed_block(&format!("{FENCE}\ra")));
     assert_eq!(
         close_blocks(&format!("{FENCE}rust\ra")),
-        format!("{FENCE}rust\ra\n{FENCE}")
+        format!("{FENCE}rust\na\n{FENCE}")
     );
     assert_eq!(
         split_body(&format!("{FENCE}rust\rab\r{FENCE}"), 9),
         (
-            format!("{FENCE}rust\ra\n{FENCE}"),
-            format!("{FENCE}rust\nb\r{FENCE}")
+            format!("{FENCE}rust\na\n{FENCE}"),
+            format!("{FENCE}rust\nb\n{FENCE}")
         )
     );
+}
+
+// 分ける位置は、渡した本文の文字で数える。CRLFは2文字で、CRとLFの間の位置は、改行の後ろの位置と同じに分ける。分けた結果は、LFの本文を同じ所で分けたものと同じである（#81）。
+#[test]
+fn a_place_counts_the_characters_of_the_body_as_it_is_given() {
+    let crlf = format!("{FENCE}\r\nab\r\n{FENCE}");
+    let lf = format!("{FENCE}\nab\n{FENCE}");
+    // Before `b`: the character 6 of the CRLF body, and 5 of the LF body
+    assert_eq!(split_body(&crlf, 6), split_body(&lf, 5));
+    // After the line break after `ab`, and between its CR and its LF
+    assert_eq!(split_body(&crlf, 9), split_body(&lf, 7));
+    assert_eq!(split_body(&crlf, 8), split_body(&lf, 7));
 }
 
 // 閉じたブロック、終了記号だけの本文、終了記号のない入れ物の中のブロック、空行で終わるHTMLのブロックは、閉じていないとしない。

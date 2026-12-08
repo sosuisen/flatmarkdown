@@ -1,7 +1,6 @@
 //! Keeps footnote references and definitions that have no partner in the same item.
 
 use crate::hashtags::FOOTNOTE_PLACEHOLDER;
-use crate::page::source_lines;
 use flatmarkdown_ast::Node;
 use std::collections::{BTreeSet, HashSet};
 
@@ -31,7 +30,7 @@ fn scan_footnote_labels(input: &str) -> FootnoteLabels {
         refs: Vec::new(),
         defs: Vec::new(),
     };
-    for line in source_lines(input) {
+    for line in input.lines() {
         // A definition may be indented by up to three spaces, like any block start.
         let trimmed = line.trim_start_matches(' ');
         let indent = line.len() - trimmed.len();

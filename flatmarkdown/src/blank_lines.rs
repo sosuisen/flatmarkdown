@@ -5,7 +5,7 @@
 //! would change the shape of other blocks.
 
 use crate::ast::options;
-use crate::page::{lines_with_breaks, source_lines};
+use crate::line_breaks::normalized;
 use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, parse_document};
@@ -31,18 +31,17 @@ const BLANK: &str = "\\";
 /// It may also change what the paragraph after it reads: a link reference definition at its
 /// start, as `[x]: /u`, would be text of the paragraph, and `[x]` would be no link.
 ///
-/// A line may end with LF, CRLF, or a CR alone, as the parser reads them all as the end of a
-/// line. Each line keeps its line break.
+/// A CRLF or a CR alone is read as LF, and the lines come back with LF.
 ///
 /// [`body_from_file`] does not look at the blocks, so any body comes back as it was, except
 /// that a blank line of spaces that became a line of one backslash comes back empty.
 pub fn body_to_file(body: &str) -> String {
-    let blocks = blocks(body);
-    let (lines, breaks): (Vec<&str>, Vec<&str>) = lines_with_breaks(body).into_iter().unzip();
-    let mut lines: Vec<String> = lines.into_iter().map(escaped).collect();
+    let body = normalized(body);
+    let blocks = blocks(&body);
+    let mut lines: Vec<String> = body.lines().map(escaped).collect();
     // The lines of the paragraph that the last joined run made
     let mut joined: Option<RangeInclusive<usize>> = None;
-    for run in blank_runs(body, &blocks) {
+    for run in blank_runs(&body, &blocks) {
         let Some(paragraph) = joined_paragraph(&run, &blocks, joined.as_ref()) else {
             continue;
         };
@@ -50,12 +49,16 @@ pub fn body_to_file(body: &str) -> String {
             joined = Some(paragraph);
         }
     }
-    // Each line keeps its line break, as it is: a page reads any of them as the end of a line
-    lines
-        .iter()
-        .zip(breaks)
-        .map(|(line, line_break)| format!("{line}{line_break}"))
-        .collect()
+    with_last_line_break(lines.join("\n"), &body)
+}
+
+/// `text` with a LF at its end when `body` has one: `str::lines` leaves it out.
+fn with_last_line_break(text: String, body: &str) -> String {
+    if body.ends_with('\n') {
+        text + "\n"
+    } else {
+        text
+    }
 }
 
 /// `line` with one more backslash when it is a line of backslashes, so that it is not read as
@@ -138,18 +141,21 @@ fn content_of_lines(blocks: &[Block], lines: &RangeInclusive<usize>) -> String {
 
 /// `body` as it is read from a page: each line of backslashes loses one, so that a line of one
 /// backslash is a blank line again.
+///
+/// A CRLF or a CR alone is read as LF, and the lines come back with LF.
 pub fn body_from_file(body: &str) -> String {
-    lines_with_breaks(body)
-        .into_iter()
-        .flat_map(|(line, line_break)| {
-            let line = if is_backslashes(line) {
+    let body = normalized(body);
+    let lines: Vec<&str> = body
+        .lines()
+        .map(|line| {
+            if is_backslashes(line) {
                 &line[BLANK.len()..]
             } else {
                 line
-            };
-            [line, line_break]
+            }
         })
-        .collect()
+        .collect();
+    with_last_line_break(lines.join("\n"), &body)
 }
 
 /// Whether `line` is one backslash or more, and nothing else.
@@ -206,7 +212,7 @@ fn content<'a>(node: &'a AstNode<'a>) -> String {
 /// The runs of blank lines of `body` that are outside every block, the first first.
 fn blank_runs(body: &str, blocks: &[Block]) -> Vec<RangeInclusive<usize>> {
     let mut runs: Vec<RangeInclusive<usize>> = Vec::new();
-    for (index, line) in source_lines(body).into_iter().enumerate() {
+    for (index, line) in body.lines().enumerate() {
         if !line.trim().is_empty() || blocks.iter().any(|block| block.lines.contains(&index)) {
             continue;
         }
