@@ -32,10 +32,11 @@
 //   promise that never settles. A check that runs past DEADLINE is stopped with a "deny", before the
 //   timeout of the setting, for a Claude Code too old to read `onFailure`. The programs of its steps
 //   end with the hook (scripts/checks.mjs).
-// - The handlers of the end are set before the command is read: an error of this reader, or an
-//   input that is not JSON, stops every command of Bash, not only a pull request. That is meant: a
-//   broken hook must not let a pull request through. Mending the hook (Edit is not stopped) brings
-//   the commands back.
+// - The handlers of the end are set before the command is read. An error of this reader stops a
+//   command only when it has the word gh (`namesGh`): a pull request needs gh, and a broken reader
+//   must not stop `git status` in every session (#92). An input with no command to look at (not
+//   JSON, no command as a text) stops every command of Bash. Mending the hook (Edit is not
+//   stopped) brings the commands back.
 // - The newer of main and the branch is used, for every file of the checks (VERIFICATION).
 //   Claude Code runs this script from the checkout where it started, which must be on main. So a
 //   branch made before the hook still gets it. When main changed a file of the checks after the
@@ -47,17 +48,6 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-
-// Claude Code takes only exit code 2 as a "no" from a hook that gives no answer. An answer exits
-// with 0 (`answer`); any other end becomes 2
-process.on('exit', code => {
-    if (code === 0 || code === 2) return;
-    process.stderr.write(`PRの前の検証が、答えを出さずに終わりました（終了コード${code}）。PRを止めます。\n`);
-    process.exitCode = 2;
-});
-process.on('uncaughtException', e => {
-    answer('deny', `PRの前の検証が、エラーで止まりました。直してから、PRを作り直してください。\n${e?.stack ?? e}`);
-});
 
 // How long the checks may run, in seconds: a minute less than the timeout in .claude/settings.json
 const DEADLINE = Number(process.env.FLATMARKDOWN_VERIFY_DEADLINE || 1740);
@@ -674,188 +664,262 @@ function nameOf(given) {
     return name?.length === 2 ? name.join('/').toLowerCase() : undefined;
 }
 
+// What a command does about a pull request: undefined for nothing, or `{ parts, made, pr }`: the
+// parts of the command, the index of the one that makes the pull request, and what `readPart` gives
+// for it
+export function pullRequestOf(command) {
+    const line = readLine(command);
+    const parts = commandParts(command, line);
+    const mayRun = opaqueReader(line);
+    if (line.open || (CONTROL.test(command) && PR_WORDS.test(command.replace(new RegExp(CONTROL.source, 'g'), '')))) {
+        // A here-document that runs to the end with the words of a pull request, or a letter that no
+        // command needs in those words: what the shell makes of it is not read
+        return { parts, made: 0, pr: { how: 'maybe', env: {} } };
+    }
+    const made = parts.findIndex(part => readPart(part, mayRun) !== undefined);
+    return made < 0 ? undefined : { parts, made, pr: readPart(parts[made], mayRun) };
+}
+
+// The word gh as the name of a program: alone, after a folder (`/usr/bin/gh`, `C:\bin\gh.exe`),
+// with .exe, in any case (Windows finds GH.EXE). Not inside another word: `ghost`, `high`,
+// `--weight`, `sigh-gh`, `gh_x`
+const GH_WORD = /(?:^|[^\w-])gh(?:[^\w-]|$)/i;
+
+// Whether a command may name gh. Used only when the reader above has thrown, so it leans on none of
+// it: one test of the text. Quotes and backslashes may join the letters of gh (`g"h"`, `g'h'`,
+// `g\h`) or part it from what is before (`\gh`, `C:\bin\gh.exe`), so the text is looked at with
+// them taken away and with them as spaces. It errs on the side of stopping: a word taken for gh
+// wrongly stops one command, a gh missed lets a pull request through unchecked. Still missed: gh
+// held in a variable, written as `$'\x67h'` or a glob (`/usr/bin/g?`), and what README.md lists
+export function namesGh(command) {
+    // Both with the lines joined and without: bash joins a line that ends with a backslash
+    // (`g\<newline>h`), and PowerShell does not, so gh on the next line runs there
+    const joined = command.replace(/\\\r?\n/g, '');
+    return [command, joined].flatMap(t => [t.replace(/["'\\]/g, ''), t.replace(/["'\\]/g, ' ')]).some(text => GH_WORD.test(text));
+}
+
+// Reads the input of the hook, and the command in it with `read`. Gives `{ input, found }`, with what
+// `read` gives, or `{ exit, why, error }` when the command cannot be read: 2 to stop it, 0 to let it
+// pass, and why: 'unread' when the reader threw, 'none' when there is no command to look at.
+// A pull request needs gh, so an error of the reader stops only a command with the word gh: it must
+// not stop `git status` in every session. Without a command to look at (not JSON, no command, not a
+// text), the hook cannot tell, and stops (the developer decided, 2026-12-08, #92)
+export function readInput(raw, read) {
+    let input;
+    try {
+        input = JSON.parse(raw);
+        if (typeof input?.tool_input?.command !== 'string') throw new TypeError('the input has no command as a text');
+    } catch (error) {
+        return { exit: 2, why: 'none', error };
+    }
+    const { command } = input.tool_input;
+    try {
+        return { input, found: read(command) };
+    } catch (error) {
+        return { exit: namesGh(command) ? 2 : 0, why: 'unread', error };
+    }
+}
+
+// What the hook says when it stops a command that it cannot read, by the `why` of `readInput`
+const UNREAD = {
+    unread: 'PRの前のフックが、ghを含むコマンドを読めませんでした（読む部分の不具合）。PRかもしれないので止めます。ghのない形のコマンドは通ります。フック（.claude/hooks/verify-before-pr.mjs）を直すか、ghのない形で打ってください。',
+    none: 'PRの前のフックへの入力に、コマンドの文字がありません（入力がJSONでないか、tool_input.commandが文字列でない）。PRかどうか分からないので、BashとPowerShellのコマンドを、すべて止めます。ghを外しても通りません。フックか、Claude Codeがフックに渡す入力の形が変わったおそれがあります。READMEの、PRの前のフックの節（Mend the hook with Edit）のとおり、Editで.claude/hooks/verify-before-pr.mjsを直してください。Editは止まりません。',
+};
+
 // --- The checks ---
 
 const lf = s => s.replace(/\r\n/g, '\n').trim();
-// The code that runs. It is read first: a pull of the checkout while the hook runs must not hide
-// that this code is older than main
-const running = lf(readFileSync(fileURLToPath(import.meta.url), 'utf8'));
 
-const input = JSON.parse(readFileSync(0, 'utf8'));
-const command = input.tool_input?.command ?? '';
-const line = readLine(command);
-const parts = commandParts(command, line);
-const mayRun = opaqueReader(line);
-let made;
-let pr;
-if (line.open || (CONTROL.test(command) && PR_WORDS.test(command.replace(new RegExp(CONTROL.source, 'g'), '')))) {
-    // A here-document that runs to the end with the words of a pull request, or a letter that no
-    // command needs in those words: what the shell makes of it is not read
-    made = 0;
-    pr = { how: 'maybe', env: {} };
-} else {
-    made = parts.findIndex(part => readPart(part, mayRun) !== undefined);
-    if (made < 0) process.exit(0);
-    pr = readPart(parts[made], mayRun);
-}
+// Checks the pull request that the command of the input on stdin makes, if any, and answers. `read`
+// reads the command (`pullRequestOf`); the tests give one that throws
+export async function main({ read = pullRequestOf } = {}) {
+    // Claude Code takes only exit code 2 as a "no" from a hook that gives no answer. An answer exits
+    // with 0 (`answer`); any other end becomes 2
+    process.on('exit', code => {
+        if (code === 0 || code === 2) return;
+        process.stderr.write(`PRの前の検証が、答えを出さずに終わりました（終了コード${code}）。PRを止めます。\n`);
+        process.exitCode = 2;
+    });
+    process.on('uncaughtException', e => {
+        answer('deny', `PRの前の検証が、エラーで止まりました。直してから、PRを作り直してください。\n${e?.stack ?? e}`);
+    });
 
-// Unref: a check that leaves nothing to run ends the process, and the exit code says so
-setTimeout(() => {
-    answer('deny', `PRの前の検証が、持ち時間（${DEADLINE}秒）を過ぎても終わりませんでした。PRを止めます。ログを見て、止まった段を確かめてください。`);
-}, DEADLINE * 1000).unref();
+    // The code that runs. It is read first: a pull of the checkout while the hook runs must not hide
+    // that this code is older than main
+    const running = lf(readFileSync(fileURLToPath(import.meta.url), 'utf8'));
 
-// The checkout of this hook. Its repository is the one that the checks are for
-const HOOK_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
-const folder = folderOf(parts.slice(0, made), input.cwd ?? process.cwd());
-const named = nameOf(pr.repository ?? pr.env.GH_REPO ?? process.env.GH_REPO);
-const repository = named ?? repositoryOf(folder);
-const ours = repositoryOf(HOOK_ROOT);
-// A pull request of another repository is not checked against this one. When this checkout has no
-// remote to tell, every pull request is checked
-if (repository === undefined || (ours !== undefined && repository !== ours)) process.exit(0);
-
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-const commit = (cwd, ref) => {
-    try {
-        return git(cwd, 'rev-parse', '-q', '--verify', `${ref}^{commit}`);
-    } catch {
-        return undefined;
+    const given = readInput(readFileSync(0, 'utf8'), read);
+    if (given.exit === 0) process.exit(0);
+    if (given.exit === 2) {
+        process.stderr.write(`${UNREAD[given.why]}\n${given.error?.stack ?? given.error}\n`);
+        process.exit(2);
     }
-};
+    const { input, found } = given;
+    if (found === undefined) process.exit(0);
+    const { parts, made, pr } = found;
 
-let root;
-try {
-    root = git(folder, 'rev-parse', '--show-toplevel');
-} catch {
-    // gh makes a pull request of the branch it is told, from anywhere
-    answer('deny', `このリポジトリ（${repository}）へのPRを、gitのチェックアウトでないフォルダー（${folder}）から作ろうとしています。PRにするブランチのチェックアウトで打ってください。`);
-}
+    // Unref: a check that leaves nothing to run ends the process, and the exit code says so
+    setTimeout(() => {
+        answer('deny', `PRの前の検証が、持ち時間（${DEADLINE}秒）を過ぎても終わりませんでした。PRを止めます。ログを見て、止まった段を確かめてください。`);
+    }, DEADLINE * 1000).unref();
 
-if (git(root, 'status', '--porcelain')) {
-    answer('deny', '検証の前に、作業ツリーの変更をコミットしてください。検証は、PRに入るコミットに対して行います。');
-}
+    // The checkout of this hook. Its repository is the one that the checks are for
+    const HOOK_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
+    const folder = folderOf(parts.slice(0, made), input.cwd ?? process.cwd());
+    const named = nameOf(pr.repository ?? pr.env.GH_REPO ?? process.env.GH_REPO);
+    const repository = named ?? repositoryOf(folder);
+    const ours = repositoryOf(HOOK_ROOT);
+    // A pull request of another repository is not checked against this one. When this checkout has no
+    // remote to tell, every pull request is checked
+    if (repository === undefined || (ours !== undefined && repository !== ours)) process.exit(0);
 
-let branch;
-try {
-    branch = git(root, 'symbolic-ref', '-q', '--short', 'HEAD');
-} catch {
-    answer('deny', 'このチェックアウトは、ブランチの上にありません。PRにするブランチをチェックアウトしてから、PRを作り直してください。');
-}
-if (!pr.headKnown && pr.how === 'api') {
-    answer('deny', 'gh apiのPRのheadが、コマンドから読めません（-f head=<ブランチ>で渡してください）。検証するブランチが分からないので、PRを止めます。');
-}
-if (pr.head !== undefined && pr.head.split(':').pop() !== branch) {
-    answer('deny', `PRのhead（${pr.head}）が、このチェックアウトのブランチ（${branch}）と違います。検証するのは、このチェックアウトのコミットです。${pr.head}のチェックアウトで、PRを作り直してください。`);
-}
-if (!pushesFirst(parts.slice(0, made), branch)) {
-    try {
-        execFileSync('git', ['fetch', '-q', 'origin', branch], { cwd: root, stdio: 'ignore' });
-    } catch {
-        // Offline, or not pushed: the last fetched state is used
-    }
-    // The branch of the same name on origin is what gh takes for the head. The upstream may be
-    // another one: a branch made from origin/main keeps it as its upstream
-    const pushed = commit(root, `refs/remotes/origin/${branch}`) ?? commit(root, '@{u}');
-    if (pushed !== commit(root, 'HEAD')) {
-        answer('deny', `このブランチ（${branch}）のHEADが、pushされていません。PRに入るのはpushしたコミットで、検証するのは手元のHEADなので、食い違います。pushしてから（またはPRを作るコマンドの前にgit pushを付けて）、PRを作り直してください。`);
-    }
-}
-
-const base = pr.base ?? 'main';
-try {
-    execFileSync('git', ['fetch', '-q', 'origin', base], { cwd: root, stdio: 'ignore' });
-} catch {
-    // Offline: the last fetched base is used
-}
-// The files of the checks: the hook, its setting, the list of checks, and the tests that guard it
-const VERIFICATION = ['.claude/hooks/', '.claude/settings.json', 'scripts/'];
-const HOOK = '.claude/hooks/verify-before-pr.mjs';
-// Set when the hook of main hands the work to the newer hook of the branch
-const HANDED = 'FLATMARKDOWN_VERIFY_HANDED';
-
-if (!process.env[HANDED]) {
-    // This script is read from the checkout where Claude Code started, on main. A checkout not
-    // pulled would run an old hook, so the hook stops until it is pulled
-    try {
-        execFileSync('git', ['fetch', '-q', 'origin', 'main'], { cwd: HOOK_ROOT, stdio: 'ignore' });
-    } catch {
-        // Offline: the last fetched main is used
-    }
-    let onMain;
-    try {
-        onMain = lf(git(HOOK_ROOT, 'show', `origin/main:${HOOK}`));
-    } catch {
-        onMain = undefined; // not on main yet
-    }
-    if (onMain !== undefined && onMain !== running) {
-        answer('deny', `検証のスクリプトが、origin/mainと違います（${HOOK}）。${HOOK_ROOT}でmainをpullしてから、PRを作り直してください。`);
-    }
-
-    // The files of the checks that main changed after the branch left it
-    const fork = git(root, 'merge-base', 'origin/main', 'HEAD');
-    const newerOnMain = git(root, 'diff', '--name-only', fork, 'origin/main', '--', ...VERIFICATION)
-        .split('\n')
-        .filter(Boolean);
-    if (newerOnMain.length > 0) {
-        answer('deny', `mainの検証のファイルが、このブランチより新しくなっています（${newerOnMain.join('、')}）。mainを取り込んでから、PRを作り直してください。`);
-    }
-
-    // The branch changed the hook: its hook is the newer one, and does the work
-    const branchHook = join(root, HOOK);
-    if (lf(readFileSync(branchHook, 'utf8')) !== running) {
-        const r = spawnSync(process.execPath, [branchHook], {
-            input: JSON.stringify(input),
-            encoding: 'utf8',
-            env: { ...process.env, [HANDED]: '1' },
-        });
-        if (r.status !== 0) {
-            answer('deny', `このブランチのフック（${HOOK}）が失敗しました。\n${(r.stderr ?? '').slice(-2000)}`);
+    const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const commit = (cwd, ref) => {
+        try {
+            return git(cwd, 'rev-parse', '-q', '--verify', `${ref}^{commit}`);
+        } catch {
+            return undefined;
         }
-        process.stdout.write(r.stdout);
-        process.exit(0);
+    };
+
+    let root;
+    try {
+        root = git(folder, 'rev-parse', '--show-toplevel');
+    } catch {
+        // gh makes a pull request of the branch it is told, from anywhere
+        answer('deny', `このリポジトリ（${repository}）へのPRを、gitのチェックアウトでないフォルダー（${folder}）から作ろうとしています。PRにするブランチのチェックアウトで打ってください。`);
     }
+
+    if (git(root, 'status', '--porcelain')) {
+        answer('deny', '検証の前に、作業ツリーの変更をコミットしてください。検証は、PRに入るコミットに対して行います。');
+    }
+
+    let branch;
+    try {
+        branch = git(root, 'symbolic-ref', '-q', '--short', 'HEAD');
+    } catch {
+        answer('deny', 'このチェックアウトは、ブランチの上にありません。PRにするブランチをチェックアウトしてから、PRを作り直してください。');
+    }
+    if (!pr.headKnown && pr.how === 'api') {
+        answer('deny', 'gh apiのPRのheadが、コマンドから読めません（-f head=<ブランチ>で渡してください）。検証するブランチが分からないので、PRを止めます。');
+    }
+    if (pr.head !== undefined && pr.head.split(':').pop() !== branch) {
+        answer('deny', `PRのhead（${pr.head}）が、このチェックアウトのブランチ（${branch}）と違います。検証するのは、このチェックアウトのコミットです。${pr.head}のチェックアウトで、PRを作り直してください。`);
+    }
+    if (!pushesFirst(parts.slice(0, made), branch)) {
+        try {
+            execFileSync('git', ['fetch', '-q', 'origin', branch], { cwd: root, stdio: 'ignore' });
+        } catch {
+            // Offline, or not pushed: the last fetched state is used
+        }
+        // The branch of the same name on origin is what gh takes for the head. The upstream may be
+        // another one: a branch made from origin/main keeps it as its upstream
+        const pushed = commit(root, `refs/remotes/origin/${branch}`) ?? commit(root, '@{u}');
+        if (pushed !== commit(root, 'HEAD')) {
+            answer('deny', `このブランチ（${branch}）のHEADが、pushされていません。PRに入るのはpushしたコミットで、検証するのは手元のHEADなので、食い違います。pushしてから（またはPRを作るコマンドの前にgit pushを付けて）、PRを作り直してください。`);
+        }
+    }
+
+    const base = pr.base ?? 'main';
+    try {
+        execFileSync('git', ['fetch', '-q', 'origin', base], { cwd: root, stdio: 'ignore' });
+    } catch {
+        // Offline: the last fetched base is used
+    }
+    // The files of the checks: the hook, its setting, the list of checks, and the tests that guard it
+    const VERIFICATION = ['.claude/hooks/', '.claude/settings.json', 'scripts/'];
+    const HOOK = '.claude/hooks/verify-before-pr.mjs';
+    // Set when the hook of main hands the work to the newer hook of the branch
+    const HANDED = 'FLATMARKDOWN_VERIFY_HANDED';
+
+    if (!process.env[HANDED]) {
+        // This script is read from the checkout where Claude Code started, on main. A checkout not
+        // pulled would run an old hook, so the hook stops until it is pulled
+        try {
+            execFileSync('git', ['fetch', '-q', 'origin', 'main'], { cwd: HOOK_ROOT, stdio: 'ignore' });
+        } catch {
+            // Offline: the last fetched main is used
+        }
+        let onMain;
+        try {
+            onMain = lf(git(HOOK_ROOT, 'show', `origin/main:${HOOK}`));
+        } catch {
+            onMain = undefined; // not on main yet
+        }
+        if (onMain !== undefined && onMain !== running) {
+            answer('deny', `検証のスクリプトが、origin/mainと違います（${HOOK}）。${HOOK_ROOT}でmainをpullしてから、PRを作り直してください。`);
+        }
+
+        // The files of the checks that main changed after the branch left it
+        const fork = git(root, 'merge-base', 'origin/main', 'HEAD');
+        const newerOnMain = git(root, 'diff', '--name-only', fork, 'origin/main', '--', ...VERIFICATION)
+            .split('\n')
+            .filter(Boolean);
+        if (newerOnMain.length > 0) {
+            answer('deny', `mainの検証のファイルが、このブランチより新しくなっています（${newerOnMain.join('、')}）。mainを取り込んでから、PRを作り直してください。`);
+        }
+
+        // The branch changed the hook: its hook is the newer one, and does the work
+        const branchHook = join(root, HOOK);
+        if (lf(readFileSync(branchHook, 'utf8')) !== running) {
+            const r = spawnSync(process.execPath, [branchHook], {
+                input: JSON.stringify(input),
+                encoding: 'utf8',
+                env: { ...process.env, [HANDED]: '1' },
+            });
+            if (r.status !== 0) {
+                answer('deny', `このブランチのフック（${HOOK}）が失敗しました。\n${(r.stderr ?? '').slice(-2000)}`);
+            }
+            process.stdout.write(r.stdout);
+            process.exit(0);
+        }
+    }
+
+    // The list of checks of the branch. It is the newest: main has none newer (above)
+    const { JOBS, jobsFor, runJob, logFileFor, reportOf } = await import(pathToFileURL(join(root, 'scripts', 'checks.mjs')).href);
+
+    // Without renames: a file moved into docs/ would show only by its new name, and pick no job
+    const files = git(root, 'diff', '--name-only', '--no-renames', `origin/${base}...HEAD`).split('\n').filter(Boolean);
+    const jobs = jobsFor(files);
+    if (jobs.length === 0) process.exit(0);
+
+    const head = git(root, 'rev-parse', 'HEAD');
+    // Each step writes its output here as it comes (`node scripts/checks.mjs log` prints the path)
+    const logFile = logFileFor(root);
+    const marks = dirname(logFile);
+    mkdirSync(marks, { recursive: true });
+
+    const lines = [];
+    for (const name of jobs) {
+        const mark = join(marks, `${name}-${head}`);
+        const kept = existsSync(mark) ? JSON.parse(readFileSync(mark, 'utf8')) : undefined;
+        if (Array.isArray(kept?.ran)) {
+            lines.push(reportOf(name, kept));
+            continue;
+        }
+        appendFileSync(logFile, `\n### ${name}\n`);
+        const result = await runJob(name, { root, log: s => appendFileSync(logFile, s) });
+        if (result?.failed) {
+            answer(
+                'deny',
+                [
+                    `CIと同じ検証が、${name}（${JOBS[name].dir}）で失敗しました。直してから、PRを作り直してください。`,
+                    `失敗した段: ${result.failed.step}`,
+                    `全体のログ: ${logFile}`,
+                    '',
+                    result.failed.tail,
+                ].join('\n'),
+            );
+        }
+        // A result in another shape is not a pass, and leaves no mark: the job runs again next time
+        if (!Array.isArray(result?.ran)) throw new Error(`${name}の結果の形が違います: ${JSON.stringify(result)}`);
+        writeFileSync(mark, JSON.stringify({ ran: result.ran }));
+        lines.push(reportOf(name, result));
+    }
+
+    answer(undefined, undefined, ['CIと同じ検証の、ジョブごとの結果です。', ...lines].join('\n'));
 }
 
-// The list of checks of the branch. It is the newest: main has none newer (above)
-const { JOBS, jobsFor, runJob, logFileFor, reportOf } = await import(pathToFileURL(join(root, 'scripts', 'checks.mjs')).href);
-
-// Without renames: a file moved into docs/ would show only by its new name, and pick no job
-const files = git(root, 'diff', '--name-only', '--no-renames', `origin/${base}...HEAD`).split('\n').filter(Boolean);
-const jobs = jobsFor(files);
-if (jobs.length === 0) process.exit(0);
-
-const head = git(root, 'rev-parse', 'HEAD');
-// Each step writes its output here as it comes (`node scripts/checks.mjs log` prints the path)
-const logFile = logFileFor(root);
-const marks = dirname(logFile);
-mkdirSync(marks, { recursive: true });
-
-const lines = [];
-for (const name of jobs) {
-    const mark = join(marks, `${name}-${head}`);
-    const kept = existsSync(mark) ? JSON.parse(readFileSync(mark, 'utf8')) : undefined;
-    if (Array.isArray(kept?.ran)) {
-        lines.push(reportOf(name, kept));
-        continue;
-    }
-    appendFileSync(logFile, `\n### ${name}\n`);
-    const result = await runJob(name, { root, log: s => appendFileSync(logFile, s) });
-    if (result?.failed) {
-        answer(
-            'deny',
-            [
-                `CIと同じ検証が、${name}（${JOBS[name].dir}）で失敗しました。直してから、PRを作り直してください。`,
-                `失敗した段: ${result.failed.step}`,
-                `全体のログ: ${logFile}`,
-                '',
-                result.failed.tail,
-            ].join('\n'),
-        );
-    }
-    // A result in another shape is not a pass, and leaves no mark: the job runs again next time
-    if (!Array.isArray(result?.ran)) throw new Error(`${name}の結果の形が違います: ${JSON.stringify(result)}`);
-    writeFileSync(mark, JSON.stringify({ ran: result.ran }));
-    lines.push(reportOf(name, result));
-}
-
-answer(undefined, undefined, ['CIと同じ検証の、ジョブごとの結果です。', ...lines].join('\n'));
+// The tests load this file with `?module` to call its functions. Run as a hook, it has no query, and
+// always checks
+if (new URL(import.meta.url).search !== '?module') await main();

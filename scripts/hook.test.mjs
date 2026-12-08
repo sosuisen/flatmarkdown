@@ -237,8 +237,8 @@ test('the hook of the branch runs when the branch changed it', () => {
     const repo = repository();
     const hook = readFileSync(join(repo.branch, HOOK), 'utf8');
     const marked = hook.replace(
-        "const input = JSON.parse(readFileSync(0, 'utf8'));",
-        "const input = JSON.parse(readFileSync(0, 'utf8'));\nappendFileSync(process.env.RAN, 'branch hook\\n');",
+        "const given = readInput(readFileSync(0, 'utf8'), read);",
+        "const given = readInput(readFileSync(0, 'utf8'), read);\nappendFileSync(process.env.RAN, 'branch hook\\n');",
     );
     assert.notEqual(marked, hook);
     write(repo.branch, HOOK, marked);
@@ -269,8 +269,8 @@ test('the hook stops when it started from a file older than main, even if the fi
     // starts. A function gives the text as it is: in a string, `$` and the mark after it would be
     // read as a pattern of the replacement
     const older = onMain.replace(
-        "const input = JSON.parse(readFileSync(0, 'utf8'));",
-        () => `const input = JSON.parse(readFileSync(0, 'utf8'));\nwriteFileSync(fileURLToPath(import.meta.url), ${JSON.stringify(onMain)});`,
+        "const given = readInput(readFileSync(0, 'utf8'), read);",
+        () => `const given = readInput(readFileSync(0, 'utf8'), read);\nwriteFileSync(fileURLToPath(import.meta.url), ${JSON.stringify(onMain)});`,
     );
     assert.notEqual(older, onMain);
     write(repo.main, HOOK, older);
@@ -596,7 +596,7 @@ test('the hook reads a long command at once', () => {
 test('the hook stops the pull request when its input is not json, or when a check never ends', () => {
     const repo = repository();
     const broken = runHookProcess(repo, undefined, undefined, { input: 'not json' });
-    assert.ok(broken.status === 2 || JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision === 'deny', `status ${broken.status}`);
+    assert.equal(broken.status, 2, broken.stdout);
 
     // A promise that never settles ends the process with nothing left to run
     write(
@@ -612,6 +612,81 @@ export const runJob = () => new Promise(() => {});
     const stuck = runHookProcess(repo, 'gh pr create');
     assert.equal(stuck.status, 2, stuck.stdout);
     assert.match(stuck.stderr, /PR/);
+});
+
+// The functions of the hook of this checkout, loaded without running it
+const hook = () => import(`${pathToFileURL(join(ROOT, HOOK)).href}?module`);
+
+// コマンドを読めないときに止めるかを決める「語としてのgh」は、パスや.exeの付いた形、大文字、引用符や`\`で崩した形も、ghとして見る。迷う形は止める側に倒す。ほかの語の一部（ghost、high、--weight）は、ghとして見ない（#92）。
+test('the word gh is found with a folder, .exe, capitals, or quotes and backslashes in it, and not inside another word', async () => {
+    const { namesGh } = await hook();
+    const named = [
+        'gh pr create',
+        'git push && gh pr list',
+        '/usr/bin/gh pr create',
+        'gh.exe pr create',
+        'C:\\bin\\gh.exe pr create',
+        'GH pr create',
+        '"gh" pr create',
+        '\\gh pr create',
+        'g"h" pr create',
+        "g'h' pr create",
+        'g\\h pr create',
+        'echo x;gh',
+        // A line continued with a backslash, as the shell joins it
+        'g\\\nh pr create',
+        'g\\\r\nh pr create',
+        // PowerShell does not join the lines: gh on the next line runs
+        'Set-Location C:\\work\\flatmarkdown\\\ngh pr create --fill',
+        'cd C:\\src\\\r\ngh pr create',
+    ];
+    const notNamed = ['', 'git status', 'ghost', 'echo high', 'cargo run -- --weight 2', 'sigh-gh', 'gh-x', 'gh_x'];
+    for (const command of named) assert.equal(namesGh(command), true, command);
+    for (const command of notNamed) assert.equal(namesGh(command), false, command);
+});
+
+// Runs the hook of this checkout as a process on `input`. `read`, the text of a function, takes the
+// place of its reader of the command when it is given
+function runMain(input, read) {
+    const url = JSON.stringify(`${pathToFileURL(join(ROOT, HOOK)).href}?module`);
+    const script = `const { main } = await import(${url}); await main(${read ? `{ read: ${read} }` : ''});`;
+    return spawnSync(process.execPath, ['--input-type=module', '-e', script], { input, encoding: 'utf8', timeout: 60000 });
+}
+
+// コマンドを読む部分が例外を出したときは、コマンドに語としてのghがあれば止め（終了コード2）、なければ何も答えずに通す（終了コード0）。読み方の不具合で、PRと関係のないコマンドまで、すべてのセッションで止めないためである。PRを作るにはghが要る。コマンドの文字が取れない（JSONでない、commandがない、文字列でない）ときは、止める（開発者が決めた、2026-12-08、#92）。
+test('when the reader throws, the hook stops a command with the word gh and lets any other pass, and it stops when it has no command to look at', () => {
+    const throws = "() => { throw new Error('the reader broke'); }";
+    const of = command => JSON.stringify({ tool_input: { command }, cwd: ROOT });
+    for (const command of ['git status', 'cat ghost.txt | grep --high']) {
+        const r = runMain(of(command), throws);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+        assert.equal(r.stdout.trim(), '', command);
+    }
+    for (const command of ['gh pr list', '/usr/bin/g"h" pr create']) {
+        const r = runMain(of(command), throws);
+        assert.equal(r.status, 2, `${command}: ${r.stdout}`);
+        assert.match(r.stderr, /the reader broke/, command);
+    }
+    // The hook as Claude Code runs it
+    for (const input of ['not json', '{"tool_input": {"command": "git status"', 'null', JSON.stringify({ tool_input: {} }), of(['git', 'status'])]) {
+        const r = spawnSync(process.execPath, [join(ROOT, HOOK)], { input, encoding: 'utf8', timeout: 60000 });
+        assert.equal(r.status, 2, `${input}: ${r.stdout}`);
+    }
+});
+
+// 止めたときの文は、読む部分の例外か、コマンドの文字が取れないかで分ける。取れないときは、ghを外しても通らないので、ghのない形で打つようには言わず、フックへの入力に何がなかったかと、直し方を言う（PR #95の見直し）。
+test('the hook tells why it stops: a command with gh that it cannot read, or no command to look at', () => {
+    const throws = "() => { throw new Error('the reader broke'); }";
+    const unread = runMain(JSON.stringify({ tool_input: { command: 'gh pr list' }, cwd: ROOT }), throws);
+    assert.equal(unread.status, 2, unread.stdout);
+    assert.match(unread.stderr, /ghのない形/);
+    assert.doesNotMatch(unread.stderr, /コマンドの文字がありません/);
+
+    const none = spawnSync(process.execPath, [join(ROOT, HOOK)], { input: JSON.stringify({ tool_input: {} }), encoding: 'utf8', timeout: 60000 });
+    assert.equal(none.status, 2, none.stdout);
+    assert.match(none.stderr, /コマンドの文字がありません/);
+    assert.match(none.stderr, /README/);
+    assert.doesNotMatch(none.stderr, /ghのない形/);
 });
 
 // 回り続けるジョブは、フックの持ち時間（設定の時間切れより短い）で止め、PRを止める。古いClaude Codeは、設定の`onFailure`を読まないため。

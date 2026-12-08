@@ -220,10 +220,12 @@ const mutantsArray = (toml, key) => {
         .map(line => line.trim().match(/^'([^']*)',$/)[1]);
 };
 
-// The keys of .cargo/mutants.toml, with or without spaces, an indent, or quotes.
+// The keys of .cargo/mutants.toml, with or without spaces, an indent, or quotes. A quoted key is
+// taken with whatever is in it, as written: cargo-mutants reads `"exa\u006dine_re"` as examine_re,
+// and a key that is not one of those allowed fails the test.
 // A table (`[x]`) or a dotted key (`a.b = ...`) needs no look: cargo-mutants fails on a key that it
 // does not know
-const mutantsKeys = toml => [...toml.matchAll(/^\s*["']?(\w+)["']?\s*=/gm)].map(m => m[1]);
+const mutantsKeys = toml => [...toml.matchAll(/^\s*(?:"([^"]*)"|'([^']*)'|(\w+))\s*=/gm)].map(m => m[1] ?? m[2] ?? m[3]);
 
 // .cargo/mutants.toml のキーは、TOMLが許すどの書き方でも読み取れる。空白のない形、字下げした形、引用符つきの形である。
 test('the keys of the mutants settings are read in every form that TOML allows', () => {
@@ -231,6 +233,12 @@ test('the keys of the mutants settings are read in every form that TOML allows',
     assert.deepEqual(mutantsKeys("  examine_re = ['in body_text']\n"), ['examine_re']);
     assert.deepEqual(mutantsKeys('"examine_re" = [\'in body_text\']\n'), ['examine_re']);
     assert.deepEqual(mutantsKeys("'examine_re' = ['in body_text']\n"), ['examine_re']);
+});
+
+// 引用符つきのキーは、中に何があっても読み取る。TOMLのエスケープ（`\u006d`）や空白のあるキーも、許した4つのキーと食い違えば、見張りが落ちるようにするため（#92）。
+test('a quoted key of the mutants settings is read whatever is in it, escapes too', () => {
+    assert.deepEqual(mutantsKeys('"exa\\u006dine_re" = [\'in body_text\']\n'), ['exa\\u006dine_re']);
+    assert.deepEqual(mutantsKeys("'examine re' = ['in body_text']\n"), ['examine re']);
 });
 
 // The mutants that cargo-mutants skips by name: equivalent ones, which no test can catch. The
@@ -428,7 +436,7 @@ test('the log of the hook is named by the commit at HEAD, in the common folder o
     assert.equal(logFileFor(ROOT), join(common, 'flatmarkdown-verify', `${git('rev-parse', 'HEAD')}.log`));
 });
 
-// PRの前のフックが、Claude Codeの設定にそのままの形である。フックが落ちても時間切れでも、PRを止める（onFailure）。時間切れは、すべてのジョブを冷えた状態から回せる長さで、フックの持ち時間は、それより短い。
+// PRの前のフックが、Claude Codeの設定にそのままの形である。フックが落ちても時間切れでも、PRを止める（onFailure）。コマンドを読む部分の例外で、ghの語のないコマンドを通すのは、フックが答えて（終了コード0）通すときだけで、落ちたフックを通すのではない（#92）。時間切れは、すべてのジョブを冷えた状態から回せる長さで、フックの持ち時間は、それより短い。
 // matcherの`Bash|PowerShell`は、文字と`|`だけなので、Claude Codeは正規表現ではなく、名前の一覧として、完全に一致するかで読む。
 test('the hook before a pull request is set as it is, blocks on a failure, and ends before its timeout', () => {
     const settings = JSON.parse(read('.claude/settings.json'));
