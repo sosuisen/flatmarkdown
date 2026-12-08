@@ -198,9 +198,14 @@ The memory limit of libFuzzer is left at its default, 2048 MB.
 When a target fails (a panic, a timeout, or out of memory), the job fails after the other targets of its share have run, and the input is kept as an artifact of the run, `fuzz-crashes-<share>`.
 To make it an example test:
 
-1. Download the artifact, and put the file in `__fuzz__/<test>/crashes/` next to the test, as in the artifact.
-2. Run the test: `cargo test -p <package> --test <file> <test>`. It runs the saved inputs, fails on the input, and prints the value that the test was given.
+1. Download the artifact (`gh run download <run> -n fuzz-crashes-<share>`), and put the file at the same path in your checkout. The artifact keeps the path: `<crate>/tests/__fuzz__/<test>/crashes/` for a test in `tests/`, and the folder `__fuzz__/` next to the file of the test for a test in `src/`, such as `flatmarkdown/src/__fuzz__/hashtags__tests__<name>/crashes/`.
+2. Run the test. It runs the saved inputs, fails on the input, and prints the value that the test was given.
+   - A test in `tests/`: `cargo test -p <package> --test <file> <test>`, such as `cargo test -p flatmarkdown --test parse_properties any_text_parses_as_a_body`.
+   - A test in `src/`: `cargo test -p <package> --lib <full name>`, such as `cargo test -p flatmarkdown --lib hashtags::tests::<name>`.
 3. Write an example test with that value, fix the code, and remove the file.
+
+The nightly of the workflow is fixed, at `nightly-2026-12-07`. To move to a newer one, change both places in `.github/workflows/fuzz.yml` to the same date: `FUZZ_TOOLCHAIN` under `env:` and `toolchain:` of `dtolnay/rust-toolchain`. The `guard` job fails while the two differ.
+Try the new nightly on your machine first: `rustup toolchain install nightly-<date>`, then `FUZZ_TOOLCHAIN=nightly-<date> node scripts/fuzz.mjs run 1/3 -T 10s`.
 
 ### Coverage and mutation testing
 
