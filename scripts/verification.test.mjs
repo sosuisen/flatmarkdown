@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -65,11 +65,11 @@ function ciJobs() {
     return Object.fromEntries(blocks.map(block => [block.match(/^ {2}([\w-]+):/)[1], block]));
 }
 
-// The strings of the `cov` alias in .cargo/config.toml, unescaped
+// The words of the `cov` alias in .cargo/config.toml, a string that cargo splits at whitespace
 function covAlias() {
-    const block = read('.cargo/config.toml').match(/^cov = \[([\s\S]*?)^\]/m);
-    assert.ok(block, 'no cov alias');
-    return [...block[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1].replace(/\\(.)/g, '$1'));
+    const line = read('.cargo/config.toml').match(/^cov = "([^"\\]*)"$/m);
+    assert.ok(line, 'no cov alias written as one string');
+    return line[1].split(/\s+/).filter(Boolean);
 }
 
 // The package names of the members of the workspace
@@ -190,6 +190,21 @@ test('the coverage fails under the floor and measures every crate but the wasm o
     const measured = args.filter((_, i) => args[i - 1] === '-p');
     assert.deepEqual([...measured].sort(), MEASURED);
     assert.deepEqual(members().filter(m => !measured.includes(m)), NOT_MEASURED);
+});
+
+// `cargo cov`の別名は、配列でなく文字列で書く。cargoは上のフォルダーの`.cargo/config.toml`も読み、配列の値をつなぐ。ワークツリー（`.claude/worktrees/`）はチェックアウトの中にあるので、配列だと`llvm-cov`が二重になり、`cargo cov`が落ちる（#88）。
+test('the cov alias is one string, so that a checkout inside another checkout does not join it twice', () => {
+    const config = read('.cargo/config.toml');
+    assert.doesNotMatch(config, /^cov = \[/m);
+    const outer = tempFolder('flatmarkdown-alias-');
+    const inner = join(outer, 'worktree');
+    for (const dir of [outer, inner]) {
+        mkdirSync(join(dir, '.cargo'), { recursive: true });
+        writeFileSync(join(dir, '.cargo', 'config.toml'), config);
+    }
+    // `cargo help <alias>` tells what the alias stands for, and builds nothing
+    const told = execFileSync('cargo', ['help', 'cov'], { cwd: inner, encoding: 'utf8', env: { ...process.env, RUSTUP_AUTO_INSTALL: '0' } });
+    assert.equal(told.trim(), `\`cov\` is aliased to \`${covAlias().join(' ')}\``);
 });
 
 // コードに、カバレッジの測定から行を外す印がない。
