@@ -28,6 +28,22 @@ fn a_lone_carriage_return_ends_a_line_of_a_page() {
     );
 }
 
+// `<!-- `のあとに`@`がない行は、メタデータ行ではない。本文としてレベル1の項目に残り、プロパティも持たない。
+#[test]
+fn a_comment_without_an_at_sign_stays_in_the_body() {
+    for line in ["<!--  -->", "<!--  k=\"v\" -->", "<!-- x -->"] {
+        let page = parse_page(&format!("{line}\n"));
+        assert_eq!(page.items.len(), 1, "{line:?}");
+        let item = &page.items[0];
+        assert_eq!(
+            (item.level, item.id.as_deref(), item.properties.is_empty()),
+            (1, None, true),
+            "{line:?}"
+        );
+        assert_eq!(item.body, line);
+    }
+}
+
 /// The level, the property `k`, and the body of each item of `page`.
 fn items(page: &str) -> Vec<(u32, Option<String>, String)> {
     parse_page(page)

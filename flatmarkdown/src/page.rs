@@ -346,12 +346,16 @@ mod tests {
         assert_eq!(level_of(0), None);
     }
 
-    // @がu32::MAX個を超えれば、レベルはない。その行はメタデータ行ではなく、本文に残る。
+    // @がu32::MAX個を超えれば、レベルはない。その行はメタデータ行ではなく、本文に残る。下の32ビットだけを見て1以上になる数でも、レベルはない。
     // usizeが32ビットの機械では、u32::MAX個を超える数を作れない。
     #[cfg(target_pointer_width = "64")]
     #[test]
     fn more_ats_than_u32_max_give_no_level() {
-        assert_eq!(level_of(usize::try_from(u32::MAX).unwrap() + 1), None);
+        let max = usize::try_from(u32::MAX).unwrap();
+        assert_eq!(level_of(max + 1), None);
+        // Cut down to 32 bits, these two would give the levels 1 and u32::MAX.
+        assert_eq!(level_of(max + 2), None);
+        assert_eq!(level_of(usize::MAX), None);
     }
 
     // @のあとにIDを書ける。
