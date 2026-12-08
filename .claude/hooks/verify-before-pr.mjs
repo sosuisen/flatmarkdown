@@ -698,21 +698,32 @@ export function namesGh(command) {
 }
 
 // Reads the input of the hook, and the command in it with `read`. Gives `{ input, found }`, with what
-// `read` gives, or `{ exit, error }` when the command cannot be read: 2 to stop it, 0 to let it pass.
+// `read` gives, or `{ exit, why, error }` when the command cannot be read: 2 to stop it, 0 to let it
+// pass, and why: 'unread' when the reader threw, 'none' when there is no command to look at.
 // A pull request needs gh, so an error of the reader stops only a command with the word gh: it must
 // not stop `git status` in every session. Without a command to look at (not JSON, no command, not a
 // text), the hook cannot tell, and stops (the developer decided, 2026-12-08, #92)
 export function readInput(raw, read) {
-    let command;
+    let input;
     try {
-        const input = JSON.parse(raw);
-        command = input?.tool_input?.command;
-        if (typeof command !== 'string') throw new TypeError('the input has no command as a text');
+        input = JSON.parse(raw);
+        if (typeof input?.tool_input?.command !== 'string') throw new TypeError('the input has no command as a text');
+    } catch (error) {
+        return { exit: 2, why: 'none', error };
+    }
+    const { command } = input.tool_input;
+    try {
         return { input, found: read(command) };
     } catch (error) {
-        return { exit: typeof command === 'string' && !namesGh(command) ? 0 : 2, error };
+        return { exit: namesGh(command) ? 2 : 0, why: 'unread', error };
     }
 }
+
+// What the hook says when it stops a command that it cannot read, by the `why` of `readInput`
+const UNREAD = {
+    unread: 'PRの前のフックが、ghを含むコマンドを読めませんでした（読む部分の不具合）。PRかもしれないので止めます。ghのない形のコマンドは通ります。フック（.claude/hooks/verify-before-pr.mjs）を直すか、ghのない形で打ってください。',
+    none: 'PRの前のフックへの入力に、コマンドの文字がありません（入力がJSONでないか、tool_input.commandが文字列でない）。PRかどうか分からないので、BashとPowerShellのコマンドを、すべて止めます。ghを外しても通りません。フックか、Claude Codeがフックに渡す入力の形が変わったおそれがあります。READMEの、PRの前のフックの節（Mend the hook with Edit）のとおり、Editで.claude/hooks/verify-before-pr.mjsを直してください。Editは止まりません。',
+};
 
 // --- The checks ---
 
@@ -739,7 +750,7 @@ export async function main({ read = pullRequestOf } = {}) {
     const given = readInput(readFileSync(0, 'utf8'), read);
     if (given.exit === 0) process.exit(0);
     if (given.exit === 2) {
-        process.stderr.write(`PRの前のフックが、ghを使うかもしれないコマンドを読めませんでした。PRかもしれないので止めます。フックを直すか、ghのない形で打ってください。\n${given.error?.stack ?? given.error}\n`);
+        process.stderr.write(`${UNREAD[given.why]}\n${given.error?.stack ?? given.error}\n`);
         process.exit(2);
     }
     const { input, found } = given;
