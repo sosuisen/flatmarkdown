@@ -446,6 +446,11 @@ test('the fuzzing runs on a push of code to main and by hand, never on a pull re
     assert.doesNotMatch(read('.github/workflows/ci.yml'), /fuzz/);
 });
 
+// mainに続けてpushしても、ファジングは前の回を止めず、後ろに並べる。止めると、その回のコーパスが保存されないため。
+test('a push to main while the fuzzing runs waits for it, and does not cancel it', () => {
+    assert.match(read('.github/workflows/fuzz.yml'), /\nconcurrency:\n {2}group: fuzz\n {2}cancel-in-progress: false\n/);
+});
+
 // ファジングは、3つのジョブに分けて、対象を1つ1分ずつ回す。1つのジョブが落ちても、ほかのジョブは最後まで回る。
 test('the fuzzing runs three jobs, a minute for each target, and one failed job does not stop the others', () => {
     const fuzz = read('.github/workflows/fuzz.yml');
