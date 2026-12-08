@@ -8,6 +8,27 @@
 # `cargo test` would miss every mutant of it.
 exclude_globs = ["flatmarkdown-ast2html-wasm/**"]
 
+# Equivalent mutants: they change no result, so no test can catch them. The developer agreed to
+# keep their code as it is and to skip them here (#89, 2026-12-08); a new one needs that consent
+# too. scripts/verification.test.mjs fails when this list changes. Each regex is matched against
+# the name that `cargo mutants --list` shows, with its line and column, and has to match the whole
+# name, so that it skips that one mutant and not every mutant of the function.
+# The line is left open (`\d+`) where the rest of the name tells the mutant apart, so that an edit
+# above it does not bring the mutant back. body_text has two `>` that become `>=`, so its line and
+# column are written: when the code moves, the mutant comes back as missed, and the line here is
+# to be set again after checking that it is still equivalent.
+exclude_re = [
+    # A one-line alert is never the last block of a body that ends inside a block, so the guard
+    # is always true; see the comment in open_blocks (#89)
+    '^flatmarkdown/src/blocks\.rs:\d+:\d+: replace match guard alert\.multiline with true in open_blocks$',
+    # The HTML block of a metadata line is that line alone, so the guard is always true; see the
+    # comment in split_page (#89)
+    '^flatmarkdown/src/page\.rs:\d+:\d+: replace match guard start == end with true in split_page$',
+    # After the first loop, lines[s] is not blank when s <= e, so the loop stops at e == s with
+    # `>=` too; see the comment in body_text (#89)
+    '^flatmarkdown/src/page\.rs:141:13: replace > with >= in body_text$',
+]
+
 # Every mutant runs the tests of the whole workspace, as `cargo cov` counts the lines of the
 # crates together. By default a mutant runs the tests of its own crate only, but the tests of
 # flatmarkdown also check the AST of flatmarkdown-ast, and the tests of flatmarkdown-ast2html
