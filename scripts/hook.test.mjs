@@ -671,6 +671,21 @@ test('when the reader throws, the hook stops a command with the word gh and lets
     }
 });
 
+// 止めたときの文は、読む部分の例外か、コマンドの文字が取れないかで分ける。取れないときは、ghを外しても通らないので、ghのない形で打つようには言わず、フックへの入力に何がなかったかと、直し方を言う（PR #95の見直し）。
+test('the hook tells why it stops: a command with gh that it cannot read, or no command to look at', () => {
+    const throws = "() => { throw new Error('the reader broke'); }";
+    const unread = runMain(JSON.stringify({ tool_input: { command: 'gh pr list' }, cwd: ROOT }), throws);
+    assert.equal(unread.status, 2, unread.stdout);
+    assert.match(unread.stderr, /ghのない形/);
+    assert.doesNotMatch(unread.stderr, /コマンドの文字がありません/);
+
+    const none = spawnSync(process.execPath, [join(ROOT, HOOK)], { input: JSON.stringify({ tool_input: {} }), encoding: 'utf8', timeout: 60000 });
+    assert.equal(none.status, 2, none.stdout);
+    assert.match(none.stderr, /コマンドの文字がありません/);
+    assert.match(none.stderr, /README/);
+    assert.doesNotMatch(none.stderr, /ghのない形/);
+});
+
 // 回り続けるジョブは、フックの持ち時間（設定の時間切れより短い）で止め、PRを止める。古いClaude Codeは、設定の`onFailure`を読まないため。
 test('the hook stops the pull request when a check runs past its deadline', () => {
     const repo = repository();
