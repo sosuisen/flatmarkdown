@@ -165,7 +165,12 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
                 closing: marks,
             }
         }
-        // The type and the title are copied with the marks, as the info string of a fence is
+        // The type and the title are copied with the marks, as the info string of a fence is.
+        // `alert.multiline` is always true here. `has_unclosed_block` holds only when a fence, an
+        // HTML block or a `>>>` at the top level (or inside a top-level `>>>`) stays open past the
+        // blank line and the line at column 0 after the body. That block takes the rest of the
+        // body, so it is the last block, and a one-line alert (`> [!NOTE]`) never is. The guard
+        // stays as it reads; cargo-mutants skips its mutant to `true` as equivalent (#89)
         NodeValue::Alert(alert) if alert.multiline => OpenBlock {
             opening: first_line(last, &lines).trim_start().to_string(),
             closing: ">".repeat(alert.fence_length),
