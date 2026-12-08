@@ -148,6 +148,7 @@ Paragraph 1
 - Whitespace after `-->` is allowed, because it cannot be seen in an editor.
 - The only required element is one or more consecutive `@` characters.
 - The number of `@` characters indicates the indent level. The shallowest level is `@`. An item indented one step to the right is `@@`.
+- A line may have at most 4294967295 (`u32::MAX`) `@` characters. A line with more is not a metadata line.
 - An item whose metadata is omitted is treated the same as `@`. In other words, when ordinary Markdown is interpreted under the Flat Markdown rules, every item is at the shallowest level.
 - ID
   - Optional element. Used for cross-references and synchronization.
