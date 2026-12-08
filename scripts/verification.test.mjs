@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { JOBS, KINDS, MSRV, MSRV_TOOLCHAIN, NO_JOB, ROOT, TOOLS, errorLines, jobsFor, logFileFor, reportOf, runJob } from './checks.mjs';
+import { TIME } from './fuzz.mjs';
 import { tempFolder } from './temp-folder.mjs';
 
 const read = path => readFileSync(join(ROOT, path), 'utf8');
@@ -65,11 +66,20 @@ function ciJobs() {
     return Object.fromEntries(blocks.map(block => [block.match(/^ {2}([\w-]+):/)[1], block]));
 }
 
+// The words of an alias, as cargo splits it at whitespace. A flag written as `--flag=value` is two
+// words here, so that a flag is found however it is written (#86)
+function aliasWords(text) {
+    return text
+        .split(/\s+/)
+        .filter(Boolean)
+        .flatMap(word => (word.startsWith('--') && word.includes('=') ? [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)] : [word]));
+}
+
 // The words of the `cov` alias in .cargo/config.toml, a string that cargo splits at whitespace
 function covAlias() {
     const line = read('.cargo/config.toml').match(/^cov = "([^"\\]*)"$/m);
     assert.ok(line, 'no cov alias written as one string');
-    return line[1].split(/\s+/).filter(Boolean);
+    return aliasWords(line[1]);
 }
 
 // The package names of the members of the workspace
@@ -132,6 +142,8 @@ test('each job of the CI sets up the tools that its steps need before it runs th
         assert.ok(at < jobs[id].indexOf('node scripts/checks.mjs run'), `${id}: ${marker} after the checks`);
     };
     for (const id of Object.keys(jobs)) before(id, 'actions/setup-node@');
+    // The guard runs `cargo help cov`: the cargo of the runner image is not ours to count on (#86)
+    before('guard', 'uses: dtolnay/rust-toolchain@stable\n');
     before('rust', 'components: rustfmt, clippy');
     before('rust', 'rustup component add llvm-tools-preview');
     before('rust', 'tool: cargo-llvm-cov@');
@@ -177,6 +189,11 @@ test('a change to the scripts or the hook alone runs the guard, and a change to 
     assert.deepEqual(jobsFor(['scripts/checks.mjs']), all);
     assert.deepEqual(jobsFor(['.github/workflows/ci.yml']), all);
     assert.deepEqual(jobsFor(['scripts/hook.test.mjs', 'Cargo.lock']), all);
+});
+
+// 別名の単語は、`--flag=value`の形も、旗と値の2つの単語に分けて読む。`--ignore-filename-regex=x`で外しても、見張りが捕まえるようにするため（#86）。
+test('the words of the alias read a flag with `=` as the flag and its value', () => {
+    assert.deepEqual(aliasWords('llvm-cov  --ignore-filename-regex=x -p a --exclude=b=c'), ['llvm-cov', '--ignore-filename-regex', 'x', '-p', 'a', '--exclude', 'b=c']);
 });
 
 // カバレッジは9割未満で失敗し、wasmのクレートのほかは、すべてのクレートを、ファイルを外さずに測る。
@@ -400,6 +417,101 @@ test('no job or step of the CI goes on after a failure or is skipped by a condit
     const ci = read('.github/workflows/ci.yml');
     assert.doesNotMatch(ci, /continue-on-error/);
     assert.doesNotMatch(ci, /^\s*(?:- )?if:/m);
+});
+
+// ファジングのワークフローの、`on:`のブロック
+const fuzzOn = () => read('.github/workflows/fuzz.yml').split('\non:\n')[1].split('\npermissions:')[0];
+
+// ファジングは、mainにコードを変えるコミット（クレートのsrc/とtests/、Cargo.tomlとCargo.lock、.cargo/の設定、ファジングのスクリプトとワークフロー）が入ったときと、手で起こしたときにだけ回る。PRでは回らず、PRを止めない。定期にも回らない（#86、開発者が決めた）。
+test('the fuzzing runs on a push of code to main and by hand, never on a pull request or a schedule', () => {
+    assert.equal(
+        fuzzOn(),
+        [
+            '  push:',
+            '    branches: [main]',
+            '    paths:',
+            '      - "flatmarkdown*/src/**"',
+            '      - "flatmarkdown*/tests/**"',
+            '      - "**/Cargo.toml"',
+            '      - "Cargo.lock"',
+            '      - ".cargo/**"',
+            '      - "scripts/fuzz.mjs"',
+            '      - ".github/workflows/fuzz.yml"',
+            '  workflow_dispatch:',
+            '',
+        ].join('\n'),
+    );
+    const fuzz = read('.github/workflows/fuzz.yml');
+    assert.doesNotMatch(fuzz, /^\s*(pull_request|pull_request_target|schedule):/m);
+    assert.doesNotMatch(read('.github/workflows/ci.yml'), /fuzz/);
+});
+
+// mainに続けてpushしても、ファジングは前の回を止めず、後ろに並べる。止めると、その回のコーパスが保存されないため。
+test('a push to main while the fuzzing runs waits for it, and does not cancel it', () => {
+    assert.match(read('.github/workflows/fuzz.yml'), /\nconcurrency:\n {2}group: fuzz\n {2}cancel-in-progress: false\n/);
+});
+
+// ファジングは、3つのジョブに分けて、対象を1つ1分ずつ回す。1つのジョブが落ちても、ほかのジョブは最後まで回る。
+test('the fuzzing runs three jobs, a minute for each target, and one failed job does not stop the others', () => {
+    const fuzz = read('.github/workflows/fuzz.yml');
+    assert.deepEqual(
+        [...fuzz.split('\njobs:\n')[1].matchAll(/^ {2}([\w-]+):$/gm)].map(m => m[1]),
+        ['fuzz'],
+    );
+    assert.match(fuzz, /^ {6}fail-fast: false\n {6}matrix:\n {8}share: \[1, 2, 3\]$/m);
+    assert.equal(TIME, '1min');
+    const runs = [...fuzz.matchAll(/^\s*(?:- )?run: (.*)$/gm)].map(m => m[1]);
+    assert.deepEqual(
+        runs.filter(r => r.startsWith('node ')),
+        ['node scripts/fuzz.mjs run ${{ matrix.share }}/3'],
+    );
+});
+
+// 対象の一覧は、手で書かず、`cargo bolero list`から作る。ワークフローは、テストの名前も`bolero test`も書かない。
+test('the fuzzing writes no target by hand: the list comes from cargo bolero', () => {
+    const fuzz = read('.github/workflows/fuzz.yml');
+    const runs = [...fuzz.matchAll(/^\s*(?:- )?run: (.*)$/gm)].map(m => m[1]);
+    const allowed = /^(node scripts\/fuzz\.mjs run \$\{\{ matrix\.share \}\}\/3|cargo install cargo-bolero@[\d.]+ --locked --no-default-features --features libfuzzer)$/;
+    assert.deepEqual(
+        runs.filter(r => !allowed.test(r)),
+        [],
+    );
+    assert.doesNotMatch(fuzz, /bolero test/);
+    assert.match(read('scripts/fuzz.mjs'), /'bolero', 'list', '--workspace'/);
+});
+
+// ファジングの道具の版は固定する。nightlyは日付で、cargo-boleroは版で決め、スクリプトはワークフローが入れたnightlyを使う。
+test('the fuzzing pins the nightly by its date and cargo-bolero by its version', () => {
+    const fuzz = read('.github/workflows/fuzz.yml');
+    const nightly = fuzz.match(/^ {10}toolchain: (nightly-\d{4}-\d{2}-\d{2})$/m)?.[1];
+    assert.ok(nightly, 'no nightly of a date');
+    assert.match(fuzz, new RegExp(`^ {2}FUZZ_TOOLCHAIN: ${nightly}$`, 'm'));
+    const versions = [...fuzz.matchAll(/cargo-bolero[@-](\d+\.\d+\.\d+)/g)].map(m => m[1]);
+    assert.ok(versions.length >= 2, 'the version of cargo-bolero is not in the key of its cache and in its install');
+    assert.equal(new Set(versions).size, 1);
+});
+
+// ファジングが落ちたら、ジョブも落ちる。`continue-on-error`を書かず、crashの入力は落ちたときに上げ、コーパスは落ちても保存する。
+test('a failed fuzzing fails its job, uploads the crashes, and still saves the corpus', () => {
+    const fuzz = read('.github/workflows/fuzz.yml');
+    assert.doesNotMatch(fuzz, /continue-on-error/);
+    const conditions = [...fuzz.matchAll(/^ {6}- if: (.*)\n {8}uses: ([\w/-]+)@/gm)].map(m => [m[2], m[1]]);
+    assert.deepEqual(
+        conditions.filter(([action]) => action.startsWith('actions/cache/save') || action.startsWith('actions/upload-artifact')),
+        [
+            ['actions/cache/save', 'always()'],
+            ['actions/upload-artifact', 'failure()'],
+        ],
+    );
+    assert.deepEqual(
+        [...fuzz.matchAll(/^\s*(?:- )?if: (.*)$/gm)].map(m => m[1]),
+        ["steps.bolero.outputs.cache-hit != 'true'", 'always()', 'failure()'],
+    );
+});
+
+// libFuzzerのメモリの上限（2048MB）は変えない。ワークフローもスクリプトも、上限の旗を渡さない。
+test('the fuzzing leaves the memory limit of libFuzzer as it is', () => {
+    for (const file of ['.github/workflows/fuzz.yml', 'scripts/fuzz.mjs']) assert.doesNotMatch(read(file), /rss_limit|malloc_limit|rss-limit/, file);
 });
 
 // フックとその設定はgitに入る。ワークツリーと手元だけの設定は、gitに入らない。

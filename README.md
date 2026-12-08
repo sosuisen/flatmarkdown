@@ -117,7 +117,7 @@ The CI checks such a pull request after it is made.
 
 The `rust` job took about 100 seconds from a cold build on a Linux PC, and `guard` about 20 seconds (2026-12-08). The hook may run for 30 minutes, for slower machines and the first build of the coverage.
 
-`scripts/verification.test.mjs` guards the checks: the floor of the coverage, the crates it measures, the checks of each job and their order, the folders that pick no job, that the CI and the hook use the same list, that no job or step of the CI has `continue-on-error` or `if:`, and the setting of the hook as it is (no `disableAllHooks`, `onFailure`, the timeout). A change that lowers them fails there, and needs the consent of the developer.
+`scripts/verification.test.mjs` guards the checks: the floor of the coverage, the crates it measures, the checks of each job and their order, the folders that pick no job, that the CI and the hook use the same list, that no job or step of the CI has `continue-on-error` or `if:`, the setting of the hook as it is (no `disableAllHooks`, `onFailure`, the timeout), and the rules of the fuzzing (see "Fuzzing on `main`": not on a pull request or a schedule, three jobs, a minute each target, no list written by hand, the memory limit of libFuzzer). A change that lowers them fails there, and needs the consent of the developer.
 
 Clippy warnings do not fail the build.
 Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsafe_code`, `unused_must_use`, `dbg_macro`, `todo`, and `unimplemented`.
@@ -170,6 +170,42 @@ For a test in `src/`, the full name starts with the path of its module, as `carg
 `-T` is how long it runs; without it, it runs until you stop it.
 The corpus grows by megabytes a minute, so git ignores every `__fuzz__/`, in `src/` too (see `.gitignore`).
 When the fuzzer finds a failing input, add it as an example test.
+
+#### Fuzzing on `main`
+
+The workflow `.github/workflows/fuzz.yml` fuzzes every property with cargo-bolero, a minute each, when a commit that changes code reaches `main`: the files under `src/` and `tests/` of the crates, a `Cargo.toml`, `Cargo.lock`, `scripts/fuzz.mjs` and the workflow itself.
+It can also be started by hand (Actions → Fuzz → Run workflow).
+It does not run on a pull request and on a schedule, and it is not a required check: a failure does not stop a merge, and shows as a failed run of Fuzz on `main`.
+
+`scripts/fuzz.mjs` lists the targets with `cargo bolero list`, so a new property is fuzzed with no change to the workflow.
+It splits them into three shares, one for each job, and fuzzes the targets of a share one after another.
+An empty list, or a share with no target, fails.
+Each job took about 13 minutes on GitHub Actions (2026-12-08): 10 minutes of fuzzing, and the rest to set up and build.
+Run the same on your machine (a share takes about 11 minutes, with the first build of each crate):
+
+```sh
+node scripts/fuzz.mjs list                # the targets
+node scripts/fuzz.mjs run 1/3             # the first of three shares, a minute each target
+node scripts/fuzz.mjs run 2/3 -T 10s      # shorter
+```
+
+It uses `cargo +nightly`; set `FUZZ_TOOLCHAIN` to use another toolchain, as the workflow does with the nightly of a fixed date.
+
+The corpus (`__fuzz__/<test>/corpus/`) is kept in the cache of GitHub Actions, and the next run goes on from it.
+GitHub removes a cache that is not used for 7 days; the fuzzing then starts from nothing.
+The memory limit of libFuzzer is left at its default, 2048 MB.
+
+When a target fails (a panic, a timeout, or out of memory), the job fails after the other targets of its share have run, and the input is kept as an artifact of the run, `fuzz-crashes-<share>`.
+To make it an example test:
+
+1. Download the artifact (`gh run download <run> -n fuzz-crashes-<share>`), and put the file at the same path in your checkout. The artifact keeps the path: `<crate>/tests/__fuzz__/<test>/crashes/` for a test in `tests/`, and the folder `__fuzz__/` next to the file of the test for a test in `src/`, such as `flatmarkdown/src/__fuzz__/hashtags__tests__<name>/crashes/`.
+2. Run the test. It runs the saved inputs, fails on the input, and prints the value that the test was given.
+   - A test in `tests/`: `cargo test -p <package> --test <file> <test>`, such as `cargo test -p flatmarkdown --test parse_properties any_text_parses_as_a_body`.
+   - A test in `src/`: `cargo test -p <package> --lib <full name>`, such as `cargo test -p flatmarkdown --lib hashtags::tests::<name>`.
+3. Write an example test with that value, fix the code, and remove the file.
+
+The nightly of the workflow is fixed, at `nightly-2026-12-07`. To move to a newer one, change both places in `.github/workflows/fuzz.yml` to the same date: `FUZZ_TOOLCHAIN` under `env:` and `toolchain:` of `dtolnay/rust-toolchain`. The `guard` job fails while the two differ.
+Try the new nightly on your machine first: `rustup toolchain install nightly-<date>`, then `FUZZ_TOOLCHAIN=nightly-<date> node scripts/fuzz.mjs run 1/3 -T 10s`.
 
 ### Coverage and mutation testing
 

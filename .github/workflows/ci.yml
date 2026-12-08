@@ -74,4 +74,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # scripts/verification.test.mjs asks cargo what the `cov` alias stands for
+      - uses: dtolnay/rust-toolchain@stable
       - run: node scripts/checks.mjs run guard
