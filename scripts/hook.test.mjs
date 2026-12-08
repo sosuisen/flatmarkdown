@@ -636,6 +636,9 @@ test('the word gh is found with a folder, .exe, capitals, or quotes and backslas
         // A line continued with a backslash, as the shell joins it
         'g\\\nh pr create',
         'g\\\r\nh pr create',
+        // PowerShell does not join the lines: gh on the next line runs
+        'Set-Location C:\\work\\flatmarkdown\\\ngh pr create --fill',
+        'cd C:\\src\\\r\ngh pr create',
     ];
     const notNamed = ['', 'git status', 'ghost', 'echo high', 'cargo run -- --weight 2', 'sigh-gh', 'gh-x', 'gh_x'];
     for (const command of named) assert.equal(namesGh(command), true, command);
