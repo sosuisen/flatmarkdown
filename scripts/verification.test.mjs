@@ -485,6 +485,24 @@ test('the fuzzing pins the nightly by its date and cargo-bolero by its version',
     assert.equal(new Set(versions).size, 1);
 });
 
+// ファジングが落ちたら、ジョブも落ちる。`continue-on-error`を書かず、crashの入力は落ちたときに上げ、コーパスは落ちても保存する。
+test('a failed fuzzing fails its job, uploads the crashes, and still saves the corpus', () => {
+    const fuzz = read('.github/workflows/fuzz.yml');
+    assert.doesNotMatch(fuzz, /continue-on-error/);
+    const conditions = [...fuzz.matchAll(/^ {6}- if: (.*)\n {8}uses: ([\w/-]+)@/gm)].map(m => [m[2], m[1]]);
+    assert.deepEqual(
+        conditions.filter(([action]) => action.startsWith('actions/cache/save') || action.startsWith('actions/upload-artifact')),
+        [
+            ['actions/cache/save', 'always()'],
+            ['actions/upload-artifact', 'failure()'],
+        ],
+    );
+    assert.deepEqual(
+        [...fuzz.matchAll(/^\s*(?:- )?if: (.*)$/gm)].map(m => m[1]),
+        ["steps.bolero.outputs.cache-hit != 'true'", 'always()', 'failure()'],
+    );
+});
+
 // libFuzzerのメモリの上限（2048MB）は変えない。ワークフローもスクリプトも、上限の旗を渡さない。
 test('the fuzzing leaves the memory limit of libFuzzer as it is', () => {
     for (const file of ['.github/workflows/fuzz.yml', 'scripts/fuzz.mjs']) assert.doesNotMatch(read(file), /rss_limit|malloc_limit|rss-limit/, file);
