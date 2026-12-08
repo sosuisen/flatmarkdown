@@ -596,7 +596,7 @@ test('the hook reads a long command at once', () => {
 test('the hook stops the pull request when its input is not json, or when a check never ends', () => {
     const repo = repository();
     const broken = runHookProcess(repo, undefined, undefined, { input: 'not json' });
-    assert.ok(broken.status === 2 || JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision === 'deny', `status ${broken.status}`);
+    assert.equal(broken.status, 2, broken.stdout);
 
     // A promise that never settles ends the process with nothing left to run
     write(
