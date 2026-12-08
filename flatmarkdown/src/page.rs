@@ -10,7 +10,7 @@ use flatmarkdown_ast::{Item, Page};
 /// Item metadata parsed from a `<!-- @@ ID key="value" -->` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ItemMetadata {
-    level: usize,
+    level: u32,
     id: Option<String>,
     properties: Vec<(String, String)>,
 }
@@ -72,21 +72,25 @@ fn parse_property(chars: &[char], pos: usize) -> Option<((String, String), usize
     Some(((key, value), i + 1))
 }
 
+/// The level of a metadata line with `count` `@` characters, or `None` when the line has no
+/// `@` or more than `u32::MAX` of them. Such a line is not a metadata line and stays in the
+/// body: a level that does not fit is not cut down to one that does (#83).
+fn level_of(count: usize) -> Option<u32> {
+    u32::try_from(count).ok().filter(|&level| level >= 1)
+}
+
 /// Parses a single-line metadata comment `<!-- @@ ID key="value" -->`.
 /// Returns `None` for anything that does not follow the metadata syntax exactly,
 /// because such comments must stay in the body.
 fn parse_metadata_line(line: &str) -> Option<ItemMetadata> {
     // Trailing whitespace is invisible in an editor, so it does not invalidate the line.
-    let inner = line
-        .trim_end()
-        .strip_prefix("<!-- @")?
-        .strip_suffix("-->")?;
+    let inner = line.trim_end().strip_prefix("<!-- ")?.strip_suffix("-->")?;
     // One or more spaces stand before `-->`. How many does not matter, as between the elements.
     let inner = inner.strip_suffix(' ')?.trim_end_matches(' ');
     let chars: Vec<char> = inner.chars().collect();
-    let extra_ats = chars.iter().take_while(|&&c| c == '@').count();
-    let level = 1 + extra_ats;
-    let mut i = extra_ats;
+    let ats = chars.iter().take_while(|&&c| c == '@').count();
+    let level = level_of(ats)?;
+    let mut i = ats;
     let mut id = None;
     let mut properties = Vec::new();
     let mut first = true;
@@ -153,7 +157,7 @@ fn item(meta: Option<ItemMetadata>, body: String, opts: &BodyOptions) -> Item {
     });
     let ast = parse_body_with(&body, opts);
     Item {
-        level: meta.level as u32,
+        level: meta.level,
         id: meta.id,
         properties: meta.properties.into_iter().collect(),
         body,
@@ -326,6 +330,32 @@ mod tests {
         );
         let m = parse_metadata_line("<!-- @@@ -->").unwrap();
         assert_eq!(m.level, 3);
+    }
+
+    // @の数が、そのままレベルになる。1個はレベル1、u32::MAX個はレベルu32::MAXである。
+    #[test]
+    fn level_is_the_number_of_ats_up_to_u32_max() {
+        assert_eq!(level_of(1), Some(1));
+        assert_eq!(level_of(3), Some(3));
+        assert_eq!(level_of(usize::try_from(u32::MAX).unwrap()), Some(u32::MAX));
+    }
+
+    // @が1個もなければ、レベルはない。その行はメタデータ行ではない。
+    #[test]
+    fn no_ats_give_no_level() {
+        assert_eq!(level_of(0), None);
+    }
+
+    // @がu32::MAX個を超えれば、レベルはない。その行はメタデータ行ではなく、本文に残る。下の32ビットだけを見て1以上になる数でも、レベルはない。
+    // usizeが32ビットの機械では、u32::MAX個を超える数を作れない。
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn more_ats_than_u32_max_give_no_level() {
+        let max = usize::try_from(u32::MAX).unwrap();
+        assert_eq!(level_of(max + 1), None);
+        // Cut down to 32 bits, these two would give the levels 1 and u32::MAX.
+        assert_eq!(level_of(max + 2), None);
+        assert_eq!(level_of(usize::MAX), None);
     }
 
     // @のあとにIDを書ける。
