@@ -233,6 +233,12 @@ test('the keys of the mutants settings are read in every form that TOML allows',
     assert.deepEqual(mutantsKeys("'examine_re' = ['in body_text']\n"), ['examine_re']);
 });
 
+// 引用符つきのキーは、中に何があっても読み取る。TOMLのエスケープ（`x`）や空白のあるキーも、許した4つのキーと食い違えば、見張りが落ちるようにするため（#92）。
+test('a quoted key of the mutants settings is read whatever is in it, escapes too', () => {
+    assert.deepEqual(mutantsKeys('"exa\\u006dine_re" = [\'in body_text\']\n'), ['exa\\u006dine_re']);
+    assert.deepEqual(mutantsKeys("'examine re' = ['in body_text']\n"), ['examine re']);
+});
+
 // The mutants that cargo-mutants skips by name: equivalent ones, which no test can catch. The
 // developer agreed to each of them (#89)
 const EQUIVALENT_MUTANTS = [
