@@ -1,3 +1,39 @@
+# `cargo cov` measures the test coverage with cargo-llvm-cov. It prints a table per file;
+# `cargo cov --html` writes a browsable report to target/llvm-cov/html/.
+# Setup, once: `rustup component add llvm-tools-preview` and
+# `cargo install cargo-llvm-cov --locked`.
+#
+# Below 90% of the lines, `cargo cov` fails, and so does the CI. The lines are counted over all
+# the measured crates together, not crate by crate or file by file, as in peta-journal. The tests
+# of flatmarkdown run much of flatmarkdown-ast, and the tests of flatmarkdown-ast2html parse their
+# input with flatmarkdown. The report is read for the lines no test reaches. They are either
+# removed or given a test of the behaviour that needs them. A test only to reach a line is not
+# written.
+#
+# Why `--no-rustc-wrapper`: by default, cargo-llvm-cov 0.9 builds through a rustc wrapper of its
+# own. In peta-journal, the wrapper left some crates without instrumentation on Windows
+# (2026-11-25). The cause is not known. Without the wrapper, every crate is instrumented, the
+# dependencies too, so the first build takes longer. This workspace is measured on Windows too
+# (PR #66), so it builds the same way. Because the dependencies are instrumented, cargo-llvm-cov
+# warns that "N functions have mismatched data". The warning is about generic functions of the
+# dependencies; the lines of the measured crates are the same with the wrapper (2026-12-08).
+#
+# flatmarkdown-ast2html-wasm is not measured, as agreed by the developer on 2026-12-08 (#67).
+# It only passes strings to flatmarkdown-ast2html and back, and its code runs only in wasm: the
+# tests of the npm package (the `npm` job of the CI) run it. `cargo test` has no test of it.
+# cargo-mutants skips it for the same reason; see .cargo/mutants.toml.
+#
+# No file of the measured crates is left out.
+[alias]
+cov = [
+    "llvm-cov",
+    "--no-rustc-wrapper",
+    "-p", "flatmarkdown",
+    "-p", "flatmarkdown-ast",
+    "-p", "flatmarkdown-ast2html",
+    "--fail-under-lines", "90",
+]
+
 # rust-lld comes with the Rust toolchain, and links faster than the default linker on Windows.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"

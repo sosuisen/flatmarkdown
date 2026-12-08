@@ -31,6 +31,19 @@ jobs:
       # show a file that is missing from the package.
       # flatmarkdown-ast2html-wasm does not go to crates.io. The `npm` job below builds it.
       - run: cargo package --workspace --exclude flatmarkdown-ast2html-wasm --locked
+      # Runs the tests once more, in a build that counts the lines, and fails below the floor of
+      # the lines. The `cov` alias in .cargo/config.toml holds the crates and the floor. Last in
+      # the job, so that its failure does not hide the steps above. cargo-llvm-cov fails below
+      # the floor without saying why, so the step says it.
+      - run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.4
+      - run: |
+          cargo cov --summary-only --locked || {
+            echo "::error::cargo cov failed: a test failed, or the tests cover fewer lines than the floor (--fail-under-lines in .cargo/config.toml)"
+            exit 1
+          }
 
   npm:
     name: build and test the npm package
