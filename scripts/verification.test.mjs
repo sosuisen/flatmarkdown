@@ -179,6 +179,11 @@ test('a change to the scripts or the hook alone runs the guard, and a change to 
     assert.deepEqual(jobsFor(['scripts/hook.test.mjs', 'Cargo.lock']), all);
 });
 
+// 別名の単語は、`--flag=value`の形も、旗と値の2つの単語に分けて読む。`--ignore-filename-regex=x`で外しても、見張りが捕まえるようにするため（#86）。
+test('the words of the alias read a flag with `=` as the flag and its value', () => {
+    assert.deepEqual(aliasWords('llvm-cov  --ignore-filename-regex=x -p a --exclude=b=c'), ['llvm-cov', '--ignore-filename-regex', 'x', '-p', 'a', '--exclude', 'b=c']);
+});
+
 // カバレッジは9割未満で失敗し、wasmのクレートのほかは、すべてのクレートを、ファイルを外さずに測る。
 test('the coverage fails under the floor and measures every crate but the wasm one, with no file left out', () => {
     const args = covAlias();
