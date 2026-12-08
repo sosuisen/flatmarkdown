@@ -74,15 +74,7 @@ jobs:
           path: "**/__fuzz__/*/corpus"
           key: fuzz-corpus-3-
           restore-keys: fuzz-corpus-3-
-      # TEMPORARY: a property that fails on purpose, on the runner only
-      - run: |
-          cat >> flatmarkdown/tests/parse_properties.rs <<'RS'
-          #[test]
-          fn temporary_fails_on_any_x() {
-              check!().with_type::<String>().for_each(|input| assert!(!input.contains('x')));
-          }
-          RS
-      - run: node scripts/fuzz.mjs run ${{ matrix.share }}/3 -T 10s
+      - run: node scripts/fuzz.mjs run ${{ matrix.share }}/3
       # Kept after a failure too: the corpus grew until then
       - if: always()
         uses: actions/cache/save@v6
