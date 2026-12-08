@@ -633,6 +633,9 @@ test('the word gh is found with a folder, .exe, capitals, or quotes and backslas
         "g'h' pr create",
         'g\\h pr create',
         'echo x;gh',
+        // A line continued with a backslash, as the shell joins it
+        'g\\\nh pr create',
+        'g\\\r\nh pr create',
     ];
     const notNamed = ['', 'git status', 'ghost', 'echo high', 'cargo run -- --weight 2', 'sigh-gh', 'gh-x', 'gh_x'];
     for (const command of named) assert.equal(namesGh(command), true, command);
