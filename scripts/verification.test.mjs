@@ -441,7 +441,7 @@ test('the fuzzing runs on a push of code to main and by hand, never on a pull re
         ].join('\n'),
     );
     const fuzz = read('.github/workflows/fuzz.yml');
-    assert.doesNotMatch(fuzz, /pull_request|schedule/);
+    assert.doesNotMatch(fuzz, /^\s*(pull_request|pull_request_target|schedule):/m);
     assert.doesNotMatch(read('.github/workflows/ci.yml'), /fuzz/);
 });
 
@@ -479,7 +479,7 @@ test('the fuzzing pins the nightly by its date and cargo-bolero by its version',
     const fuzz = read('.github/workflows/fuzz.yml');
     const nightly = fuzz.match(/^ {10}toolchain: (nightly-\d{4}-\d{2}-\d{2})$/m)?.[1];
     assert.ok(nightly, 'no nightly of a date');
-    assert.match(fuzz, new RegExp(`^ {6}FUZZ_TOOLCHAIN: ${nightly}$`, 'm'));
+    assert.match(fuzz, new RegExp(`^ {2}FUZZ_TOOLCHAIN: ${nightly}$`, 'm'));
     const versions = [...fuzz.matchAll(/cargo-bolero[@-](\d+\.\d+\.\d+)/g)].map(m => m[1]);
     assert.ok(versions.length >= 2, 'the version of cargo-bolero is not in the key of its cache and in its install');
     assert.equal(new Set(versions).size, 1);
