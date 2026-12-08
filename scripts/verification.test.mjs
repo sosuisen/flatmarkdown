@@ -220,10 +220,12 @@ const mutantsArray = (toml, key) => {
         .map(line => line.trim().match(/^'([^']*)',$/)[1]);
 };
 
-// The keys of .cargo/mutants.toml, with or without spaces, an indent, or quotes.
+// The keys of .cargo/mutants.toml, with or without spaces, an indent, or quotes. A quoted key is
+// taken with whatever is in it, as written: cargo-mutants reads `"examine_re"` as examine_re,
+// and a key that is not one of those allowed fails the test.
 // A table (`[x]`) or a dotted key (`a.b = ...`) needs no look: cargo-mutants fails on a key that it
 // does not know
-const mutantsKeys = toml => [...toml.matchAll(/^\s*["']?(\w+)["']?\s*=/gm)].map(m => m[1]);
+const mutantsKeys = toml => [...toml.matchAll(/^\s*(?:"([^"]*)"|'([^']*)'|(\w+))\s*=/gm)].map(m => m[1] ?? m[2] ?? m[3]);
 
 // .cargo/mutants.toml のキーは、TOMLが許すどの書き方でも読み取れる。空白のない形、字下げした形、引用符つきの形である。
 test('the keys of the mutants settings are read in every form that TOML allows', () => {
