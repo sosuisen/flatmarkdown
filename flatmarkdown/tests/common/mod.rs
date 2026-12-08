@@ -31,11 +31,12 @@ impl LineBreak {
 const FRONT_MATTER_LINES: &[&str] = &["title: x", "a", "", "tags: [a, b]"];
 
 /// A line break that a `---` line of front matter, and the line before the closing one, may end
-/// with. Front matter ends at a line of `---` after a LF only.
+/// with. Each of them is read as LF, so each of them ends a line of front matter (#81).
 #[derive(Debug, Clone, Copy, TypeGenerator)]
 enum FrontMatterBreak {
     Lf,
     CrLf,
+    Cr,
 }
 
 impl FrontMatterBreak {
@@ -43,6 +44,7 @@ impl FrontMatterBreak {
         match self {
             FrontMatterBreak::Lf => "\n",
             FrontMatterBreak::CrLf => "\r\n",
+            FrontMatterBreak::Cr => "\r",
         }
     }
 }
@@ -61,17 +63,46 @@ pub struct FrontMatter {
 }
 
 impl FrontMatter {
+    /// The text of the front matter, with as many lines as it was made with. A CR alone right
+    /// before an empty line that ends with LF is written as CRLF: the CR and that LF would be
+    /// one CRLF, and the empty line would be lost.
     pub fn text(&self) -> String {
-        let mut text = format!("---{}", self.opening.text());
+        self.written(true)
+    }
+
+    /// The text of the front matter, with each line break as it was made, even where a CR and
+    /// the LF after it make one CRLF. For the properties that must not leave out any form.
+    pub fn raw_text(&self) -> String {
+        self.written(false)
+    }
+
+    fn written(&self, keep_lines: bool) -> String {
+        let mut lines: Vec<(&str, &str)> = vec![("---", self.opening.text())];
         for (i, (line, line_break)) in self.lines.iter().enumerate() {
-            text.push_str(FRONT_MATTER_LINES[line % FRONT_MATTER_LINES.len()]);
-            if i + 1 == self.lines.len() {
-                text.push_str(self.before_closing.text());
+            let line_break = if i + 1 == self.lines.len() {
+                self.before_closing.text()
             } else {
-                text.push_str(line_break.text());
+                line_break.text()
+            };
+            lines.push((
+                FRONT_MATTER_LINES[line % FRONT_MATTER_LINES.len()],
+                line_break,
+            ));
+        }
+        lines.push(("---", self.closing.text()));
+        let mut text = String::new();
+        for (i, (line, line_break)) in lines.iter().enumerate() {
+            text.push_str(line);
+            let joins_the_next = lines
+                .get(i + 1)
+                .is_some_and(|(next, next_break)| next.is_empty() && next_break.starts_with('\n'));
+            if keep_lines && *line_break == "\r" && joins_the_next {
+                text.push_str("\r\n");
+            } else {
+                text.push_str(line_break);
             }
         }
-        text + "---" + self.closing.text()
+        text
     }
 }
 
@@ -235,4 +266,21 @@ impl Kind {
             Kind::Any(text) => text.clone(),
         }
     }
+}
+
+/// `text` with each CRLF and each CR alone as LF, as every public function reads it (#81).
+pub fn with_lf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The place in `with_lf(text)` of the place before the character `at` of `text`: the
+/// characters before it, with their line breaks as LF. The place between the CR and the LF of a
+/// CRLF is the place after the line break.
+///
+/// This is the same reckoning as the one of `split_body`, written again. That it is the right
+/// one is checked by the examples in `unclosed_blocks.rs` and the unit tests of
+/// `src/line_breaks.rs`.
+pub fn lf_place(text: &str, at: usize) -> usize {
+    let before: String = text.chars().take(at).collect();
+    with_lf(&before).chars().count()
 }

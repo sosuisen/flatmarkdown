@@ -2,7 +2,8 @@
 //!
 //! peta-journal reads `.md` files with `parse_page`. A developer edits those files by hand,
 //! and they come through a cloud sync too, so any text can reach the parser. peta-journal
-//! reads the JSON of the page and turns the `level` of each item into an `i32`.
+//! reads the JSON of the page and turns the `level` of each item into an `i32`. A level is 1
+//! or more: `1` is the shallowest level.
 //!
 //! `cargo test` runs each property for about one second with random inputs. See the README for
 //! longer runs and for `cargo bolero test`.
@@ -19,7 +20,6 @@ use common::{BlockLine, FrontMatter, LineBreak};
 use flatmarkdown::{
     BodyOptions, LinkResolution, parse_body, parse_body_with, parse_page, parse_page_with,
 };
-use serde_json::Value;
 
 /// The options of the parser: the default ones, the ones of peta-journal, and other prefixes
 /// of the page links.
@@ -436,22 +436,23 @@ impl LineMark {
     }
 }
 
-/// `parse_page` gives back a page whose JSON is valid, and the level of each item fits in an
-/// `i32`. It does not panic either.
-fn page_json_is_valid(input: &str, options: &Options) {
+/// `parse_page` gives back a page whose JSON `Page::from_json` reads back as the same page, and
+/// the level of each item is 1 or more and fits in an `i32`. It does not panic either.
+fn page_json_reads_back(input: &str, options: &Options) {
     let page = match options.body_options() {
         None => parse_page(input),
         Some(options) => parse_page_with(input, &options),
     };
     let json = page.to_json();
-    let value: Value =
-        serde_json::from_str(&json).unwrap_or_else(|e| panic!("{input:?} gave {json:?}: {e}"));
-    let items = value["items"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{input:?} gave {json:?}"));
-    for item in items {
-        let level = item["level"].as_u64().map(i32::try_from);
-        assert!(matches!(level, Some(Ok(_))), "{input:?} gave {json:?}");
+    let read_back = flatmarkdown_ast::Page::from_json(&json)
+        .unwrap_or_else(|e| panic!("{input:?} gave {json:?}: {e}"));
+    assert_eq!(read_back, page, "{input:?} gave {json:?}");
+    for item in &page.items {
+        assert!(
+            item.level >= 1 && i32::try_from(item.level).is_ok(),
+            "{input:?} gave the level {}",
+            item.level
+        );
     }
 }
 
@@ -463,28 +464,30 @@ fn body_parses(input: &str, options: &Options) {
     };
 }
 
-// どの文字列をparse_pageに渡しても、panicせず、JSONは正しく、項目のlevelはi32に収まる。
+// どの文字列をparse_pageに渡しても、panicせず、JSONはPage::from_jsonで同じページに読み直せ、項目のlevelは1以上でi32に収まる。
 #[test]
-fn page_of_any_text_has_valid_json() {
+fn page_of_any_text_reads_back_from_its_json() {
     check!()
         .with_type::<(String, Options)>()
-        .for_each(|(input, options)| page_json_is_valid(input, options));
+        .for_each(|(input, options)| page_json_reads_back(input, options));
 }
 
-// どのバイト列をUTF-8として読んでparse_pageに渡しても、panicせず、JSONは正しく、項目のlevelはi32に収まる。
+// どのバイト列をUTF-8として読んでparse_pageに渡しても、panicせず、JSONはPage::from_jsonで同じページに読み直せ、項目のlevelは1以上でi32に収まる。
 #[test]
-fn page_of_any_bytes_has_valid_json() {
+fn page_of_any_bytes_reads_back_from_its_json() {
     check!()
         .with_type::<(Vec<u8>, Options)>()
-        .for_each(|(bytes, options)| page_json_is_valid(&String::from_utf8_lossy(bytes), options));
+        .for_each(|(bytes, options)| {
+            page_json_reads_back(&String::from_utf8_lossy(bytes), options)
+        });
 }
 
-// Flat Markdownの行でできた、どのページをparse_pageに渡しても、panicせず、JSONは正しく、項目のlevelはi32に収まる。
+// Flat Markdownの行でできた、どのページをparse_pageに渡しても、panicせず、JSONはPage::from_jsonで同じページに読み直せ、項目のlevelは1以上でi32に収まる。
 #[test]
-fn page_of_flat_markdown_lines_has_valid_json() {
+fn page_of_flat_markdown_lines_reads_back_from_its_json() {
     check!()
         .with_type::<(Page, Options)>()
-        .for_each(|(page, options)| page_json_is_valid(&page.text(), options));
+        .for_each(|(page, options)| page_json_reads_back(&page.text(), options));
 }
 
 // どの文字列も、parse_bodyとparse_body_withはpanicせずに解析する。

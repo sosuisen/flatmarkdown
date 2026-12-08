@@ -127,15 +127,20 @@ Only the lints in `[workspace.lints]` of the top `Cargo.toml` are errors: `unsaf
 Some tests check a property on many inputs with [bolero](https://github.com/camshaft/bolero):
 
 - `flatmarkdown/tests/unclosed_block_properties.rs` and `flatmarkdown/tests/page_properties.rs` check how bodies are closed and split, and that a page is read as the items it was written with.
-- `flatmarkdown/tests/parse_properties.rs` checks that `parse_page` and `parse_body` take any text without a panic, and that the JSON of a page is valid. Its inputs are any text, any bytes, and pages made of the lines of Flat Markdown.
+- `flatmarkdown/tests/parse_properties.rs` checks that `parse_page` and `parse_body` take any text without a panic, that `Page::from_json` reads the JSON of a page back as the same page, and that the level of each item is 1 or more and fits in an `i32`. Its inputs are any text, any bytes, and pages made of the lines of Flat Markdown.
 - `flatmarkdown-ast2html/tests/properties.rs` checks the escaping and the tags of the HTML. Its inputs are Markdown given to `parse_body`, and ASTs made at random, with `"`, `<` and `&` in their strings.
 
 The generators of Flat Markdown text that the tests of `flatmarkdown` share are in `flatmarkdown/tests/common/mod.rs`.
 The scanners of metadata lines and of hashtags are also given every line of up to six characters of the few characters that they look at (`flatmarkdown/src/page/metadata_scanner_tests.rs` and the tests in `flatmarkdown/src/hashtags.rs`).
+Some branches of the scanner of metadata lines need longer lines: a value closed after `\"`, a value with `-->`, a second element, and an ID.
+For those, every tail of up to five characters is put after a fixed head, such as ` a="`, and every ID with one character replaced is tried.
+These tests try every line, without random inputs, and take less than a second each.
+Longer lines of the same characters are made at random.
 
-`cargo test` runs each of them for about one second with random inputs.
+`cargo test` runs each test with random inputs for about one second.
 A failing input is shrunk and printed with its `BOLERO_RANDOM_SEED`.
 The inputs saved in `__fuzz__/<test>/corpus/` and `__fuzz__/<test>/crashes/` next to the test file are run too.
+For a test in `src/`, `<test>` is the path of its module and its name, joined by `__`, such as `hashtags__tests__hashtag_scanner_splits_longer_texts_of_its_characters_into_parts_that_join_back`.
 
 To run them longer, give the time of each test in milliseconds:
 
@@ -153,12 +158,17 @@ cargo install cargo-bolero --locked
 rustup toolchain install nightly
 cargo +nightly bolero test -p flatmarkdown closing_leaves_no_block_open_in_any_text -T 5min
 cargo +nightly bolero test -p flatmarkdown a_page_is_read_as_the_items_it_was_written_with -T 3min
+cargo +nightly bolero test -p flatmarkdown page_of_flat_markdown_lines_reads_back_from_its_json -T 5min
+cargo +nightly bolero test -p flatmarkdown any_bytes_parse_as_a_body -T 5min
+cargo +nightly bolero test -p flatmarkdown page::metadata_scanner_tests::metadata_scanner_takes_longer_lines_of_its_characters -T 2min
+cargo +nightly bolero test -p flatmarkdown hashtags::tests::hashtag_scanner_splits_longer_texts_of_its_characters_into_parts_that_join_back -T 2min
 cargo +nightly bolero test -p flatmarkdown-ast2html the_html_of_any_ast_has_balanced_tags_and_the_text_of_the_ast -T 2min
 ```
 
 Give the package and the full name of one test, without the name of its file.
+For a test in `src/`, the full name starts with the path of its module, as `cargo test` prints it.
 `-T` is how long it runs; without it, it runs until you stop it.
-The corpus grows by megabytes a minute, so git ignores `__fuzz__/` (see `.gitignore`).
+The corpus grows by megabytes a minute, so git ignores every `__fuzz__/`, in `src/` too (see `.gitignore`).
 When the fuzzer finds a failing input, add it as an example test.
 
 ### Coverage and mutation testing

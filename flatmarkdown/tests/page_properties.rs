@@ -2,9 +2,8 @@
 //! them longer, or to fuzz them with cargo bolero.
 //!
 //! The pages are made of items that each start with a metadata line, so that what `parse_page`
-//! should give back is known. Their lines end with LF, CRLF, or a CR alone, mixed. The parser
-//! of Markdown ends a line at each of them, but it counts the lines of front matter by LF only,
-//! so a page may have front matter too.
+//! should give back is known. Their lines end with LF, CRLF, or a CR alone, mixed, and a page
+//! may have front matter too. `parse_page` reads each of them as LF (#81).
 
 mod common;
 
@@ -23,6 +22,10 @@ const BLOCKS: &[&[&str]] = &[
     &[">>> [!NOTE] Title", "n", ">>>"],
     &["<pre>", "x", "</pre>"],
     &["|a|", "|-|"],
+    // A line of `---` alone: a thematic break, and a setext heading. Written after front matter
+    // with CRLF, it once ended the front matter there, and the items before it were lost (#81)
+    &["---"],
+    &["P", "---"],
 ];
 
 /// An item with its metadata line, and one block.
