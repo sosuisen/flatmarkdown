@@ -39,6 +39,15 @@ fn the_numbers_have_no_gap_beside_several_lone_definitions() {
     );
 }
 
+// 行の頭にある参照も、定義が同じ本文になければ、参照として残り、1から数える。定義の行の頭と同じ位置だが、`:`が続かないので定義ではない（#89）。
+#[test]
+fn a_reference_at_the_start_of_a_line_is_kept_and_numbered() {
+    assert_eq!(
+        references("[^a] opens the first line.\n[^b] opens the second."),
+        named(&[("a", 1), ("b", 2)])
+    );
+}
+
 // 参照のない定義の中にある参照も、1から数える。
 #[test]
 fn a_reference_inside_a_lone_definition_is_numbered_from_one() {
