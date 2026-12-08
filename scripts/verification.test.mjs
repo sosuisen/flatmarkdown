@@ -221,7 +221,7 @@ const mutantsArray = (toml, key) => {
 };
 
 // The keys of .cargo/mutants.toml, with or without spaces, an indent, or quotes. A quoted key is
-// taken with whatever is in it, as written: cargo-mutants reads `"examine_re"` as examine_re,
+// taken with whatever is in it, as written: cargo-mutants reads `"exa\u006dine_re"` as examine_re,
 // and a key that is not one of those allowed fails the test.
 // A table (`[x]`) or a dotted key (`a.b = ...`) needs no look: cargo-mutants fails on a key that it
 // does not know
@@ -235,7 +235,7 @@ test('the keys of the mutants settings are read in every form that TOML allows',
     assert.deepEqual(mutantsKeys("'examine_re' = ['in body_text']\n"), ['examine_re']);
 });
 
-// 引用符つきのキーは、中に何があっても読み取る。TOMLのエスケープ（`x`）や空白のあるキーも、許した4つのキーと食い違えば、見張りが落ちるようにするため（#92）。
+// 引用符つきのキーは、中に何があっても読み取る。TOMLのエスケープ（`\u006d`）や空白のあるキーも、許した4つのキーと食い違えば、見張りが落ちるようにするため（#92）。
 test('a quoted key of the mutants settings is read whatever is in it, escapes too', () => {
     assert.deepEqual(mutantsKeys('"exa\\u006dine_re" = [\'in body_text\']\n'), ['exa\\u006dine_re']);
     assert.deepEqual(mutantsKeys("'examine re' = ['in body_text']\n"), ['examine re']);
