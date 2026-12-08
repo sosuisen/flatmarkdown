@@ -7,7 +7,7 @@ name: Fuzz
 # ci.yml.
 on:
   push:
-    branches: [main, ci/fuzz-on-main]
+    branches: [main]
     paths:
       - "flatmarkdown*/src/**"
       - "flatmarkdown*/tests/**"
