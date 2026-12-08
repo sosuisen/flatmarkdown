@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { JOBS, KINDS, MSRV, MSRV_TOOLCHAIN, NO_JOB, ROOT, TOOLS, errorLines, jobsFor, logFileFor, reportOf, runJob } from './checks.mjs';
+import { TIME } from './fuzz.mjs';
 import { tempFolder } from './temp-folder.mjs';
 
 const read = path => readFileSync(join(ROOT, path), 'utf8');
@@ -416,6 +417,77 @@ test('no job or step of the CI goes on after a failure or is skipped by a condit
     const ci = read('.github/workflows/ci.yml');
     assert.doesNotMatch(ci, /continue-on-error/);
     assert.doesNotMatch(ci, /^\s*(?:- )?if:/m);
+});
+
+// ファジングのワークフローの、`on:`のブロック
+const fuzzOn = () => read('.github/workflows/fuzz.yml').split('\non:\n')[1].split('\npermissions:')[0];
+
+// ファジングは、mainにコードを変えるコミットが入ったときと、手で起こしたときにだけ回る。PRでは回らず、PRを止めない。定期にも回らない（#86、開発者が決めた）。
+test('the fuzzing runs on a push of code to main and by hand, never on a pull request or a schedule', () => {
+    assert.equal(
+        fuzzOn(),
+        [
+            '  push:',
+            '    branches: [main]',
+            '    paths:',
+            '      - "flatmarkdown*/src/**"',
+            '      - "flatmarkdown*/tests/**"',
+            '      - "**/Cargo.toml"',
+            '      - "Cargo.lock"',
+            '      - "scripts/fuzz.mjs"',
+            '      - ".github/workflows/fuzz.yml"',
+            '  workflow_dispatch:',
+            '',
+        ].join('\n'),
+    );
+    const fuzz = read('.github/workflows/fuzz.yml');
+    assert.doesNotMatch(fuzz, /pull_request|schedule/);
+    assert.doesNotMatch(read('.github/workflows/ci.yml'), /fuzz/);
+});
+
+// ファジングは、3つのジョブに分けて、対象を1つ1分ずつ回す。1つのジョブが落ちても、ほかのジョブは最後まで回る。
+test('the fuzzing runs three jobs, a minute for each target, and one failed job does not stop the others', () => {
+    const fuzz = read('.github/workflows/fuzz.yml');
+    assert.deepEqual(
+        [...fuzz.split('\njobs:\n')[1].matchAll(/^ {2}([\w-]+):$/gm)].map(m => m[1]),
+        ['fuzz'],
+    );
+    assert.match(fuzz, /^ {6}fail-fast: false\n {6}matrix:\n {8}share: \[1, 2, 3\]$/m);
+    assert.equal(TIME, '1min');
+    const runs = [...fuzz.matchAll(/^\s*(?:- )?run: (.*)$/gm)].map(m => m[1]);
+    assert.deepEqual(
+        runs.filter(r => r.startsWith('node ')),
+        ['node scripts/fuzz.mjs run ${{ matrix.share }}/3'],
+    );
+});
+
+// 対象の一覧は、手で書かず、`cargo bolero list`から作る。ワークフローは、テストの名前も`bolero test`も書かない。
+test('the fuzzing writes no target by hand: the list comes from cargo bolero', () => {
+    const fuzz = read('.github/workflows/fuzz.yml');
+    const runs = [...fuzz.matchAll(/^\s*(?:- )?run: (.*)$/gm)].map(m => m[1]);
+    const allowed = /^(node scripts\/fuzz\.mjs run \$\{\{ matrix\.share \}\}\/3|cargo install cargo-bolero@[\d.]+ --locked --no-default-features --features libfuzzer)$/;
+    assert.deepEqual(
+        runs.filter(r => !allowed.test(r)),
+        [],
+    );
+    assert.doesNotMatch(fuzz, /bolero test/);
+    assert.match(read('scripts/fuzz.mjs'), /'bolero', 'list', '--workspace'/);
+});
+
+// ファジングの道具の版は固定する。nightlyは日付で、cargo-boleroは版で決め、スクリプトはワークフローが入れたnightlyを使う。
+test('the fuzzing pins the nightly by its date and cargo-bolero by its version', () => {
+    const fuzz = read('.github/workflows/fuzz.yml');
+    const nightly = fuzz.match(/^ {10}toolchain: (nightly-\d{4}-\d{2}-\d{2})$/m)?.[1];
+    assert.ok(nightly, 'no nightly of a date');
+    assert.match(fuzz, new RegExp(`^ {6}FUZZ_TOOLCHAIN: ${nightly}$`, 'm'));
+    const versions = [...fuzz.matchAll(/cargo-bolero[@-](\d+\.\d+\.\d+)/g)].map(m => m[1]);
+    assert.ok(versions.length >= 2, 'the version of cargo-bolero is not in the key of its cache and in its install');
+    assert.equal(new Set(versions).size, 1);
+});
+
+// libFuzzerのメモリの上限（2048MB）は変えない。ワークフローもスクリプトも、上限の旗を渡さない。
+test('the fuzzing leaves the memory limit of libFuzzer as it is', () => {
+    for (const file of ['.github/workflows/fuzz.yml', 'scripts/fuzz.mjs']) assert.doesNotMatch(read(file), /rss_limit|malloc_limit|rss-limit/, file);
 });
 
 // フックとその設定はgitに入る。ワークツリーと手元だけの設定は、gitに入らない。
