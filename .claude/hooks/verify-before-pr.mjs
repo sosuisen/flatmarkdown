@@ -679,6 +679,21 @@ export function pullRequestOf(command) {
     return made < 0 ? undefined : { parts, made, pr: readPart(parts[made], mayRun) };
 }
 
+// The word gh as the name of a program: alone, after a folder (`/usr/bin/gh`, `C:\bin\gh.exe`),
+// with .exe, in any case (Windows finds GH.EXE). Not inside another word: `ghost`, `high`,
+// `--weight`, `sigh-gh`, `gh_x`
+const GH_WORD = /(?:^|[^\w-])gh(?:[^\w-]|$)/i;
+
+// Whether a command may name gh. Used only when the reader above has thrown, so it leans on none of
+// it: one test of the text. Quotes and backslashes may join the letters of gh (`g"h"`, `g'h'`,
+// `g\h`) or part it from what is before (`\gh`, `C:\bin\gh.exe`), so the text is looked at with
+// them taken away and with them as spaces. It errs on the side of stopping: a word taken for gh
+// wrongly stops one command, a gh missed lets a pull request through unchecked. Still missed: gh
+// held in a variable, written as `$'\x67h'` or a glob (`/usr/bin/g?`), and what README.md lists
+export function namesGh(command) {
+    return [command.replace(/["'\\]/g, ''), command.replace(/["'\\]/g, ' ')].some(text => GH_WORD.test(text));
+}
+
 // --- The checks ---
 
 const lf = s => s.replace(/\r\n/g, '\n').trim();
