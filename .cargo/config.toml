@@ -24,15 +24,15 @@
 # cargo-mutants skips it for the same reason; see .cargo/mutants.toml.
 #
 # No file of the measured crates is left out.
+#
+# The alias is one string, not an array: cargo also reads the .cargo/config.toml of the folders
+# above, and joins the values of an array. A worktree (.claude/worktrees/) is inside a checkout,
+# so an array would give `llvm-cov ... llvm-cov ...` there, and `cargo cov` would fail. A string of
+# a deeper folder takes the place of the one above (PR #88). cargo cannot join a string and an
+# array: a checkout of a branch made before this change, inside a checkout that has it (or the
+# other way round), fails to load its configuration until it takes main in.
 [alias]
-cov = [
-    "llvm-cov",
-    "--no-rustc-wrapper",
-    "-p", "flatmarkdown",
-    "-p", "flatmarkdown-ast",
-    "-p", "flatmarkdown-ast2html",
-    "--fail-under-lines", "90",
-]
+cov = "llvm-cov --no-rustc-wrapper -p flatmarkdown -p flatmarkdown-ast -p flatmarkdown-ast2html --fail-under-lines 90"
 
 # rust-lld comes with the Rust toolchain, and links faster than the default linker on Windows.
 [target.x86_64-pc-windows-msvc]

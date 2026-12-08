@@ -1,5 +1,9 @@
 /target
-.claude/
+# The settings of Claude Code on this machine and its worktrees. The hook before a pull request
+# and its setting are kept (#63).
+/.claude/*
+!/.claude/hooks/
+!/.claude/settings.json
 # The output of cargo-mutants
 /mutants.out
 /mutants.out.old
