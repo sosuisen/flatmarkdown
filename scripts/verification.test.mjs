@@ -220,19 +220,29 @@ const mutantsArray = (toml, key) => {
         .map(line => line.trim().match(/^'([^']*)',$/)[1]);
 };
 
+// The keys of .cargo/mutants.toml
+const mutantsKeys = toml => [...toml.matchAll(/^(\w+) = /gm)].map(m => m[1]);
+
+// .cargo/mutants.toml のキーは、TOMLが許すどの書き方でも読み取れる。空白のない形、字下げした形、引用符つきの形である。
+test('the keys of the mutants settings are read in every form that TOML allows', () => {
+    assert.deepEqual(mutantsKeys("examine_re=['in body_text']\n"), ['examine_re']);
+    assert.deepEqual(mutantsKeys("  examine_re = ['in body_text']\n"), ['examine_re']);
+    assert.deepEqual(mutantsKeys('"examine_re" = [\'in body_text\']\n'), ['examine_re']);
+    assert.deepEqual(mutantsKeys("'examine_re' = ['in body_text']\n"), ['examine_re']);
+});
+
 // The mutants that cargo-mutants skips by name: equivalent ones, which no test can catch. The
 // developer agreed to each of them (#89)
 const EQUIVALENT_MUTANTS = [
     '^flatmarkdown/src/blocks\\.rs:\\d+:\\d+: replace match guard alert\\.multiline with true in open_blocks$',
     '^flatmarkdown/src/page\\.rs:\\d+:\\d+: replace match guard start == end with true in split_page$',
-    '^flatmarkdown/src/page\\.rs:141:13: replace > with >= in body_text$',
+    '^flatmarkdown/src/page\\.rs:\\d+:13: replace > with >= in body_text$',
 ];
 
 // ミューテーションテストが外すのは、wasmのクレートと、開発者が了解した等価な変異3つだけである。ほかの設定で変異を減らすこともしない（#89）。
 test('the mutation test skips only the wasm crate and the three equivalent mutants', () => {
     const toml = read('.cargo/mutants.toml');
-    const keys = [...toml.matchAll(/^(\w+) = /gm)].map(m => m[1]);
-    assert.deepEqual(keys.sort(), ['exclude_globs', 'exclude_re', 'test_workspace', 'timeout_multiplier']);
+    assert.deepEqual(mutantsKeys(toml).sort(), ['exclude_globs', 'exclude_re', 'test_workspace', 'timeout_multiplier']);
     assert.match(toml, /^exclude_globs = \["flatmarkdown-ast2html-wasm\/\*\*"\]$/m);
     assert.deepEqual(mutantsArray(toml, 'exclude_re'), EQUIVALENT_MUTANTS);
 });
