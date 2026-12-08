@@ -141,6 +141,8 @@ test('each job of the CI sets up the tools that its steps need before it runs th
         assert.ok(at < jobs[id].indexOf('node scripts/checks.mjs run'), `${id}: ${marker} after the checks`);
     };
     for (const id of Object.keys(jobs)) before(id, 'actions/setup-node@');
+    // The guard runs `cargo help cov`: the cargo of the runner image is not ours to count on (#86)
+    before('guard', 'uses: dtolnay/rust-toolchain@stable\n');
     before('rust', 'components: rustfmt, clippy');
     before('rust', 'rustup component add llvm-tools-preview');
     before('rust', 'tool: cargo-llvm-cov@');
