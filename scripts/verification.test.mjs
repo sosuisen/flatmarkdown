@@ -65,11 +65,20 @@ function ciJobs() {
     return Object.fromEntries(blocks.map(block => [block.match(/^ {2}([\w-]+):/)[1], block]));
 }
 
+// The words of an alias, as cargo splits it at whitespace. A flag written as `--flag=value` is two
+// words here, so that a flag is found however it is written (#86)
+function aliasWords(text) {
+    return text
+        .split(/\s+/)
+        .filter(Boolean)
+        .flatMap(word => (word.startsWith('--') && word.includes('=') ? [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)] : [word]));
+}
+
 // The words of the `cov` alias in .cargo/config.toml, a string that cargo splits at whitespace
 function covAlias() {
     const line = read('.cargo/config.toml').match(/^cov = "([^"\\]*)"$/m);
     assert.ok(line, 'no cov alias written as one string');
-    return line[1].split(/\s+/).filter(Boolean);
+    return aliasWords(line[1]);
 }
 
 // The package names of the members of the workspace
