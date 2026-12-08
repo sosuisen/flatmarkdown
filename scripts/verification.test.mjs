@@ -422,7 +422,7 @@ test('no job or step of the CI goes on after a failure or is skipped by a condit
 // ファジングのワークフローの、`on:`のブロック
 const fuzzOn = () => read('.github/workflows/fuzz.yml').split('\non:\n')[1].split('\npermissions:')[0];
 
-// ファジングは、mainにコードを変えるコミットが入ったときと、手で起こしたときにだけ回る。PRでは回らず、PRを止めない。定期にも回らない（#86、開発者が決めた）。
+// ファジングは、mainにコードを変えるコミット（クレートのsrc/とtests/、Cargo.tomlとCargo.lock、.cargo/の設定、ファジングのスクリプトとワークフロー）が入ったときと、手で起こしたときにだけ回る。PRでは回らず、PRを止めない。定期にも回らない（#86、開発者が決めた）。
 test('the fuzzing runs on a push of code to main and by hand, never on a pull request or a schedule', () => {
     assert.equal(
         fuzzOn(),
@@ -434,6 +434,7 @@ test('the fuzzing runs on a push of code to main and by hand, never on a pull re
             '      - "flatmarkdown*/tests/**"',
             '      - "**/Cargo.toml"',
             '      - "Cargo.lock"',
+            '      - ".cargo/**"',
             '      - "scripts/fuzz.mjs"',
             '      - ".github/workflows/fuzz.yml"',
             '  workflow_dispatch:',
