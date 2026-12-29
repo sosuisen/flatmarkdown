@@ -19,4 +19,5 @@ flatmarkdown-ast.workspace = true
 serde_json = "1"
 
 [dev-dependencies]
+bolero.workspace = true
 proptest = "1.12.0"

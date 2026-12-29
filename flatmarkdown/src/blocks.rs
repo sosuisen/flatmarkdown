@@ -4,6 +4,7 @@
 //! takes the items after it.
 
 use crate::ast::options;
+use crate::line_breaks::{normalized, normalized_place};
 use crate::page::split_page;
 use crate::parse_page;
 use comrak::nodes::{AstNode, NodeValue};
@@ -19,6 +20,9 @@ const AFTER: &str = "<!-- @ unclosed=\"after\" -->\nafter";
 /// Whether `body` ends inside a block that is still open, such as a fenced code block without
 /// its closing fence. Such a body takes the items after it when it is written into a page.
 pub fn has_unclosed_block(body: &str) -> bool {
+    // `body` is not normalized here: `parse_page` reads every line break of the page as LF. A CR
+    // at the end of `body` and the LF after it are then one line break, not two, but the blank
+    // line after the body is still there, so the page is read the same
     let page = parse_page(&format!("{BEFORE}\n{body}\n\n{AFTER}\n"));
     !page.items.last().is_some_and(|item| {
         item.body == "after"
@@ -44,7 +48,7 @@ pub fn has_unclosed_block(body: &str) -> bool {
 ///
 /// [`body_to_file`]: crate::body_to_file
 pub fn top_level_blocks(body: &str) -> usize {
-    blocks(body).len()
+    blocks(&normalized(body)).len()
 }
 
 /// `body` cut into its top-level blocks, in order, as `parse_page` cuts it into items when it
@@ -66,7 +70,10 @@ pub fn top_level_blocks(body: &str) -> usize {
 /// alone would be another block, such as the `*` of an empty list item, the part of the table
 /// is two blocks when it is read again.
 pub fn split_into_blocks(body: &str) -> Vec<String> {
-    blocks(body).iter().map(|part| close_blocks(part)).collect()
+    blocks(&normalized(body))
+        .iter()
+        .map(|part| close_blocks(part))
+        .collect()
 }
 
 /// The top-level blocks of `body` as `parse_page` splits it into items, each with its
@@ -89,9 +96,11 @@ fn blocks(body: &str) -> Vec<String> {
 }
 
 /// `body` with the closing lines of the blocks it ends inside, so that it takes no item after
-/// it. A body that ends inside no block is given back as it is.
+/// it. A body that ends inside no block is given back as it is, with each CRLF and each CR alone
+/// as LF, as every function of this crate reads them.
 pub fn close_blocks(body: &str) -> String {
-    closed(body, &open_blocks(body))
+    let body = normalized(body);
+    closed(&body, &open_blocks(&body))
 }
 
 /// Splits `body` before its character `at`, as Enter splits an item. When the place is inside
@@ -101,7 +110,13 @@ pub fn close_blocks(body: &str) -> String {
 /// A place inside an opening line, such as between the backticks of a fence, leaves the
 /// closing line of the block alone in the part after it, where it opens a block. That part is
 /// closed too, so the promise holds for any place.
+///
+/// `at` counts the characters of `body` as it is given: a CRLF is two of them. The parts have
+/// LF as their line breaks, and a place between the CR and the LF of a CRLF is the place after
+/// that line break.
 pub fn split_body(body: &str, at: usize) -> (String, String) {
+    let at = normalized_place(body, at);
+    let body = normalized(body);
     let place = body.char_indices().nth(at).map_or(body.len(), |(i, _)| i);
     let (before, after) = body.split_at(place);
     let open = open_blocks(before);
@@ -150,7 +165,12 @@ fn open_blocks(body: &str) -> Vec<OpenBlock> {
                 closing: marks,
             }
         }
-        // The type and the title are copied with the marks, as the info string of a fence is
+        // The type and the title are copied with the marks, as the info string of a fence is.
+        // `alert.multiline` is always true here. `has_unclosed_block` holds only when a fence, an
+        // HTML block or a `>>>` at the top level (or inside a top-level `>>>`) stays open past the
+        // blank line and the line at column 0 after the body. That block takes the rest of the
+        // body, so it is the last block, and a one-line alert (`> [!NOTE]`) never is. The guard
+        // stays as it reads; cargo-mutants skips its mutant to `true` as equivalent (#89)
         NodeValue::Alert(alert) if alert.multiline => OpenBlock {
             opening: first_line(last, &lines).trim_start().to_string(),
             closing: ">".repeat(alert.fence_length),

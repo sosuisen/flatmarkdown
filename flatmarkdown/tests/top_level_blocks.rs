@@ -167,6 +167,24 @@ fn a_table_that_takes_the_last_line_of_a_paragraph_is_split_as_parse_page_splits
 }
 
 /// Lines that start or end blocks, and lines of any of the marks of Markdown.
+// CRだけの改行でも、空行はブロックを分け、メタデータ行はブロックを始める。どの改行も、数える前にLFにするためである（#81）。
+#[test]
+fn a_lone_carriage_return_ends_a_line_of_a_body_whose_blocks_are_counted() {
+    assert_eq!(top_level_blocks("a\r\rb"), 2);
+    assert_eq!(top_level_blocks("a\r<!-- @ -->\rb"), 2);
+}
+
+// CRだけやCRLFの改行の本文も、ブロックに分けられ、分けた部分の改行はLFになる（#81）。
+#[test]
+fn a_body_of_any_line_break_is_split_into_blocks_with_line_feeds() {
+    assert_eq!(split_into_blocks("a\r\rb"), ["a", "b"]);
+    assert_eq!(split_into_blocks("a\r\n\r\nb"), ["a", "b"]);
+    assert_eq!(
+        split_into_blocks("a\r<!-- @ -->\rb"),
+        ["a", "<!-- @ -->\nb"]
+    );
+}
+
 fn any_line() -> impl Strategy<Value = String> {
     let marked = prop::sample::select(vec![
         "",

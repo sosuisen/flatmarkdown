@@ -1,0 +1,98 @@
+name: Fuzz
+
+# Fuzzes the property tests with cargo-bolero, guided by coverage (#86). It runs when code reaches
+# main, and by hand. It never runs on a pull request, and is not a required check: a failure here
+# stops no merge, and shows as a failed run on main. No schedule: with no new code, a run finds
+# little. The pull requests run the same properties for about a second each, in `cargo test` of
+# ci.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "flatmarkdown*/src/**"
+      - "flatmarkdown*/tests/**"
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "scripts/fuzz.mjs"
+      - ".github/workflows/fuzz.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A push to main while a run fuzzes waits for it. Cancelling it would lose the corpus of that run,
+# which is saved at its end
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+
+env:
+  # The nightly of a fixed date, so that a run does not change with the nightly of the day.
+  # scripts/fuzz.mjs runs `cargo +$FUZZ_TOOLCHAIN bolero`
+  FUZZ_TOOLCHAIN: nightly-2026-12-07
+
+# scripts/fuzz.mjs lists the targets with `cargo bolero list`, and fuzzes the share of the job, a
+# minute each. The commands are written there only, so that a developer runs the same.
+jobs:
+  fuzz:
+    name: fuzz share ${{ matrix.share }} of 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-07
+      - uses: Swatinem/rust-cache@v2
+      # cargo-bolero has no build of its own for install-action, so it is built once and kept.
+      # Without its default features, it needs no library of the system (binutils-dev,
+      # libunwind-dev): those are for its other engines. libFuzzer is built in any case
+      - id: bolero
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/cargo-bolero
+          key: cargo-bolero-0.13.5-${{ runner.os }}
+      - if: steps.bolero.outputs.cache-hit != 'true'
+        run: cargo install cargo-bolero@0.13.5 --locked --no-default-features --features libfuzzer
+      # The corpus of each test goes on from the runs before. Every job takes the corpora of all
+      # three, as a target may move to another share when a test is added. libFuzzer names each
+      # input by the hash of its content, so the corpora join without a clash. A cache unused for
+      # 7 days is removed by GitHub, and the fuzzing then starts from nothing
+      - uses: actions/cache/restore@v6
+        with:
+          path: "**/__fuzz__/*/corpus"
+          key: fuzz-corpus-1-
+          restore-keys: fuzz-corpus-1-
+      - uses: actions/cache/restore@v6
+        with:
+          path: "**/__fuzz__/*/corpus"
+          key: fuzz-corpus-2-
+          restore-keys: fuzz-corpus-2-
+      - uses: actions/cache/restore@v6
+        with:
+          path: "**/__fuzz__/*/corpus"
+          key: fuzz-corpus-3-
+          restore-keys: fuzz-corpus-3-
+      - run: node scripts/fuzz.mjs run ${{ matrix.share }}/3
+      # Kept after a failure too: the corpus grew until then
+      - if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: "**/__fuzz__/*/corpus"
+          key: fuzz-corpus-${{ matrix.share }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # A crash, a timeout or an out-of-memory leaves its input in __fuzz__/<test>/crashes/. See
+      # "Property tests" in README.md for how to make it an example test
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes-${{ matrix.share }}
+          path: "**/__fuzz__/*/crashes/"
+          if-no-files-found: warn

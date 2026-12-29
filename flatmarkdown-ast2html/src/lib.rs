@@ -455,7 +455,7 @@ pub fn ast_to_html_with(node: &Node, o: &HtmlOptions) -> String {
             )
         }
 
-        Node::Shortcode { emoji, .. } => emoji.clone(),
+        Node::Shortcode { emoji, .. } => escape_html(emoji),
 
         Node::Math { literal } => format!("<span class=\"math\">{}</span>", escape_html(literal)),
 

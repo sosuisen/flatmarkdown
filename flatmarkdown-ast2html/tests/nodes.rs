@@ -33,6 +33,16 @@ fn an_unknown_node_is_rendered_as_its_children_only() {
     assert_eq!(ast_to_html(&ast), "a &lt; b");
 }
 
+// ショートコードの絵文字の文字は、エスケープされる。JSONから読んだASTでは、絵文字でない文字も入りうる。
+#[test]
+fn the_emoji_of_a_shortcode_is_escaped() {
+    let node = Node::Shortcode {
+        code: "a".to_string(),
+        emoji: "&quot;<b>".to_string(),
+    };
+    assert_eq!(ast_to_html(&node), "&amp;quot;&lt;b&gt;");
+}
+
 // ハッシュタグの名前は、hrefでは符号化してからエスケープされ、表示する文字ではエスケープされる。
 #[test]
 fn html_hashtag_name_is_encoded_and_escaped_in_the_href_and_escaped_in_the_text() {

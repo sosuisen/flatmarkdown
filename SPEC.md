@@ -41,6 +41,7 @@ page
     - The level is required. The ID is optional. The list of properties may be empty.
   - Body
     - Written in Markdown.
+    - A line of a page may end with LF, CRLF, or a CR alone, as in CommonMark. Each CRLF and each CR alone is read as LF before anything else is read, inside front matter too. In the body of an item, every line ends with LF, and so does every line of the text that a function gives back.
 
 # Parsing Rules
 
@@ -147,6 +148,7 @@ Paragraph 1
 - Whitespace after `-->` is allowed, because it cannot be seen in an editor.
 - The only required element is one or more consecutive `@` characters.
 - The number of `@` characters indicates the indent level. The shallowest level is `@`. An item indented one step to the right is `@@`.
+- A line may have at most 4294967295 (`u32::MAX`) `@` characters. A line with more is not a metadata line.
 - An item whose metadata is omitted is treated the same as `@`. In other words, when ordinary Markdown is interpreted under the Flat Markdown rules, every item is at the shallowest level.
 - ID
   - Optional element. Used for cross-references and synchronization.
@@ -214,6 +216,7 @@ Paragraph 1
 - When a line of one backslash would change the paragraph after it into another block, such as a setext heading or a table, or would change what the paragraphs read, such as a link reference definition at the start of the paragraph after it that would be text, the blank line is written as it is.
 - A line of spaces is a blank line too. When it is written as a line of one backslash, its spaces are not kept. All other blank lines, such as those between a paragraph and another block, inside a list or a code block, and at the end of a body, are written as they are.
 - A line made only of backslashes gets one more backslash when it is written, and loses one when it is read. This is also so inside a code block.
+- A line may end with LF, CRLF, or a CR alone; all are read as LF. The lines that are written and read end with LF.
 - `body_to_file` and `body_from_file` do this.
 
 ## Embedding
