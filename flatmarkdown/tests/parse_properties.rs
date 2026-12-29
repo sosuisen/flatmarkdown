@@ -5,7 +5,7 @@
 //! reads the JSON of the page and turns the `level` of each item into an `i32`. A level is 1
 //! or more: `1` is the shallowest level.
 //!
-//! `cargo test` runs each property for about one second with random inputs. See the README for
+//! `cargo test` runs each property for about one second with random inputs. See DEVELOPMENT.md for
 //! longer runs and for `cargo bolero test`.
 //!
 //! Each property runs on three kinds of input: any string, any bytes read as UTF-8 with

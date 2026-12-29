@@ -573,7 +573,7 @@ test('the hook still does not run when the words are only written, not run', () 
         'gh mintty',
         'gh reference',
         // A word that gh does not know is an alias or an extension, which the hook does not read
-        // (README.md)
+        // (DEVELOPMENT.md)
         'gh my-alias --fill',
         'gh prc',
     ];
@@ -685,7 +685,7 @@ test('the hook tells why it stops: a command with gh that it cannot read, or no 
     const none = spawnSync(process.execPath, [join(ROOT, HOOK)], { input: JSON.stringify({ tool_input: {} }), encoding: 'utf8', timeout: 60000 });
     assert.equal(none.status, 2, none.stdout);
     assert.match(none.stderr, /コマンドの文字がありません/);
-    assert.match(none.stderr, /README/);
+    assert.match(none.stderr, /DEVELOPMENT\.md/);
     assert.doesNotMatch(none.stderr, /ghのない形/);
 });
 

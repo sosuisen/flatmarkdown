@@ -89,7 +89,7 @@ jobs:
           path: "**/__fuzz__/*/corpus"
           key: fuzz-corpus-${{ matrix.share }}-${{ github.run_id }}-${{ github.run_attempt }}
       # A crash, a timeout or an out-of-memory leaves its input in __fuzz__/<test>/crashes/. See
-      # "Property tests" in README.md for how to make it an example test
+      # "Property tests" in DEVELOPMENT.md for how to make it an example test
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

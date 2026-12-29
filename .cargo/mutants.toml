@@ -1,6 +1,6 @@
-# cargo-mutants, run before a PR, not in the CI; see "Coverage and mutation testing" in the
-# README for the commands. The output goes to mutants.out/, which git ignores.
-# Run it under a memory cap (`systemd-run ... -p MemoryMax=4G` in the README): the timeout below
+# cargo-mutants, run before a PR, not in the CI; see "Coverage and mutation testing" in
+# DEVELOPMENT.md for the commands. The output goes to mutants.out/, which git ignores.
+# Run it under a memory cap (`systemd-run ... -p MemoryMax=4G` in DEVELOPMENT.md): the timeout below
 # does not guard the memory, and a mutant of read_footnote_label once filled 14 GB in 13 seconds.
 
 # flatmarkdown-ast2html-wasm is skipped, as the coverage in .cargo/config.toml skips it and for

@@ -1,4 +1,4 @@
-//! Properties of `parse_page`, checked with bolero on many pages (#59). See the README to run
+//! Properties of `parse_page`, checked with bolero on many pages (#59). See DEVELOPMENT.md to run
 //! them longer, or to fuzz them with cargo bolero.
 //!
 //! The pages are made of items that each start with a metadata line, so that what `parse_page`
