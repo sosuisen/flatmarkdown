@@ -2,7 +2,7 @@
 //!
 //! `cargo test` runs each property for about one second with random inputs, shrinks a failing
 //! input, and replays the inputs saved in `tests/__fuzz__/<test>/corpus` and `crashes`.
-//! `cargo bolero test` fuzzes the same tests, guided by coverage. See the README.
+//! `cargo bolero test` fuzzes the same tests, guided by coverage. See DEVELOPMENT.md.
 //!
 //! Most random strings have none of the lines that open or close a block, so each property
 //! runs on bodies made of such lines too: [`Body`] in `common/mod.rs`.

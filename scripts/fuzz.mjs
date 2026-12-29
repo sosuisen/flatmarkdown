@@ -10,7 +10,7 @@
 // new property is fuzzed without a change here. An empty list fails, and so does a share with no
 // target: a job that fuzzed nothing must not pass.
 //
-// It needs a nightly toolchain and cargo-bolero (see "Property tests" in README.md). FUZZ_TOOLCHAIN
+// It needs a nightly toolchain and cargo-bolero (see "Property tests" in DEVELOPMENT.md). FUZZ_TOOLCHAIN
 // names the toolchain, `nightly` without it; the workflow gives the nightly of a fixed date.
 // Nothing is installed on the way: RUSTUP_AUTO_INSTALL=0.
 //

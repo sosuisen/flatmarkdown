@@ -14,7 +14,7 @@
 //   A command that may run gh in a way that cannot be read (`bash -c`, `eval`, `xargs`, a variable)
 //   is taken as one when the words of a pull request are in what it runs. Words that are only
 //   written (in quotes, in a here-document, in a comment, such as a commit message) run nothing.
-//   README.md lists what the hook cannot see, such as a script file or an alias of gh.
+//   DEVELOPMENT.md lists what the hook cannot see, such as a script file or an alias of gh.
 //   The command is read once from the start to the end, so a long one takes no longer than its length.
 // - Only a pull request of this repository is checked: the one that the command names (`-R`,
 //   `--repo`, GH_REPO, the path of gh api), or else the one of the folder where gh runs. That folder
@@ -469,7 +469,7 @@ function flagValue(args, long, short) {
 // far as the hook can tell: a command of gh, a help topic, or an alias or an extension. A list of the
 // commands of gh would run every job before each new command of a newer gh (2.46 has `cs` and
 // `mintty`, a later one `agent-task`), and an alias may stand for any words, so its name tells
-// nothing. The developer sets no alias of gh. README.md tells that the hook does not see a pull
+// nothing. The developer sets no alias of gh. DEVELOPMENT.md tells that the hook does not see a pull
 // request made through one
 // `gh pr create --help` is checked too: `-h` may be the value of a flag (`--title -h`), and a list of
 // the flags that take one would be one more thing to keep up
@@ -690,7 +690,7 @@ const GH_WORD = /(?:^|[^\w-])gh(?:[^\w-]|$)/i;
 // `g\h`) or part it from what is before (`\gh`, `C:\bin\gh.exe`), so the text is looked at with
 // them taken away and with them as spaces. It errs on the side of stopping: a word taken for gh
 // wrongly stops one command, a gh missed lets a pull request through unchecked. Still missed: gh
-// held in a variable, written as `$'\x67h'` or a glob (`/usr/bin/g?`), and what README.md lists
+// held in a variable, written as `$'\x67h'` or a glob (`/usr/bin/g?`), and what DEVELOPMENT.md lists
 export function namesGh(command) {
     // Both with the lines joined and without: bash joins a line that ends with a backslash
     // (`g\<newline>h`), and PowerShell does not, so gh on the next line runs there
@@ -723,7 +723,7 @@ export function readInput(raw, read) {
 // What the hook says when it stops a command that it cannot read, by the `why` of `readInput`
 const UNREAD = {
     unread: 'PRの前のフックが、ghを含むコマンドを読めませんでした（読む部分の不具合）。PRかもしれないので止めます。ghのない形のコマンドは通ります。フック（.claude/hooks/verify-before-pr.mjs）を直すか、ghのない形で打ってください。',
-    none: 'PRの前のフックへの入力に、コマンドの文字がありません（入力がJSONでないか、tool_input.commandが文字列でない）。PRかどうか分からないので、BashとPowerShellのコマンドを、すべて止めます。ghを外しても通りません。フックか、Claude Codeがフックに渡す入力の形が変わったおそれがあります。READMEの、PRの前のフックの節（Mend the hook with Edit）のとおり、Editで.claude/hooks/verify-before-pr.mjsを直してください。Editは止まりません。',
+    none: 'PRの前のフックへの入力に、コマンドの文字がありません（入力がJSONでないか、tool_input.commandが文字列でない）。PRかどうか分からないので、BashとPowerShellのコマンドを、すべて止めます。ghを外しても通りません。フックか、Claude Codeがフックに渡す入力の形が変わったおそれがあります。DEVELOPMENT.mdの、PRの前のフックの節（Mend the hook with Edit）のとおり、Editで.claude/hooks/verify-before-pr.mjsを直してください。Editは止まりません。',
 };
 
 // --- The checks ---
